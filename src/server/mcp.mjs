@@ -712,13 +712,16 @@ function registerWriteTools(server, ledger, device, { write, writer, knowledge, 
   );
 
   // What start says of the task's 下調べ: the newest in full, so the one starting sees it.
+  // An AI outside reads it too, but is not asked to rate it: it has no rate_prep, and the
+  // 下調べ it finds are often its own.
   function prepNotice(taskId) {
     const list = ledger.preps(taskId);
     if (!list.length) return {};
     const [latest] = list;
+    const rate = device.scope ? '' : '読んで使ったら、rate_prep で使えたかどうかを返してください';
     return {
       prep: {
-        notice: `下調べがあります(${list.length}件)。読んでから始めてください。読んで使ったら、rate_prep で使えたかどうかを返してください`,
+        notice: `下調べがあります(${list.length}件)。読んでから始めてください。${rate}`,
         count: list.length,
         latest: { id: latest.id, by: latest.device ?? latest.actor, at: latest.created_at, summary: latest.summary, artifacts: latest.artifacts, unknowns: latest.unknowns, next: latest.next, rating: latest.rating },
       },
@@ -821,8 +824,9 @@ function registerWriteTools(server, ledger, device, { write, writer, knowledge, 
         const words = state === 'done' ? `終えた: ${extra.result ?? ''}` : `やめた: ${extra.reason ?? ''}`;
         out.check = ledger.addCheck({ kind: 'closed', title: closed.title, body: words.trim(), url: artifacts?.[0]?.url, task_id: id }, writer).id;
       }
-      // A 下調べ that was there but is not rated: ask for one, without stopping the close.
-      const unrated = ledger.preps(id).filter((p) => p.rating === null);
+      // A 下調べ that was there but is not rated: ask for one, without stopping the close. Not
+      // of an AI outside, which has no rate_prep.
+      const unrated = device.scope ? [] : ledger.preps(id).filter((p) => p.rating === null);
       if (unrated.length) {
         out.prep_unrated = { ids: unrated.map((p) => p.id), notice: `評価のない下調べが${unrated.length}件あります。使えたかどうかを rate_prep で返してください` };
       }
