@@ -5,7 +5,8 @@
 //   warifuri config
 //   warifuri import <snapshot.json> [--actor <name>]
 //   warifuri key add <device> [--guest] [--profiles <a,b>] [--hide <profile>[=people,knowledge,details]]...
-//                             [--write <note,ask_secretary,prep>]   (a guest: a key with a scope)
+//                             [--write <note,ask_secretary,prep,start,release,close>]
+//                             [--write-profiles <a,b>]   (a guest: a key with a scope)
 //   warifuri key scope <device> [the same flags | --clear]       (show or change a device's scope)
 //   warifuri key list
 //   warifuri key revoke <device>     (also ends the device's GitHub logins)
@@ -111,7 +112,9 @@ const USAGE = [
   'board, schedule, search and the people and knowledge of the profiles not hidden, and may',
   'write only note, ask_secretary and prep. --hide 仕事 hides that profile\'s people, knowledge and',
   'task details (or only those named after =); --profiles lists the only profiles it sees;',
-  '--write lists the writes it may make (none: --write ""). key scope shows or changes it.',
+  '--write lists the writes it may make (none: --write ""; start, release and close may be',
+  'added). --write-profiles lists the profiles whose tasks it may hold, close and write prep',
+  'to; leave work out of it. key scope shows or changes it.',
   '',
   'serve listens on 127.0.0.1 unless --host says otherwise. Listening beyond this machine',
   'is your choice; the GitHub login and the device keys are then the only guard, so put',
@@ -274,7 +277,7 @@ function fail(err, what) {
 // none is given. --guest alone is the guest's defaults: every profile, nothing hidden, writes
 // note, ask_secretary and prep. Throws a usage message when a flag cannot be read.
 function scopeFromFlags(values) {
-  const named = values.guest || values.profiles !== undefined || values.hide !== undefined || values.write !== undefined;
+  const named = values.guest || values.profiles !== undefined || values.hide !== undefined || values.write !== undefined || values['write-profiles'] !== undefined;
   if (!named) return undefined;
   const list = (v) => v.split(',').map((x) => x.trim()).filter(Boolean);
   const hide = {};
@@ -287,6 +290,7 @@ function scopeFromFlags(values) {
     profiles: values.profiles === undefined ? null : list(values.profiles),
     hide,
     write: values.write === undefined ? undefined : list(values.write),
+    write_profiles: values['write-profiles'] === undefined ? undefined : list(values['write-profiles']),
   };
 }
 
@@ -300,6 +304,7 @@ function scopeLine(scope) {
     `profiles: ${scope.profiles ? scope.profiles.join(',') || '(none)' : 'all'}`,
     `hide: ${hidden.length ? hidden.join(' ') : 'nothing'}`,
     `write: ${scope.write.length ? scope.write.join(',') : 'nothing'}`,
+    `write_profiles: ${scope.write_profiles ? scope.write_profiles.join(',') || '(none)' : 'not set'}`,
   ].join('  ');
 }
 
@@ -318,6 +323,7 @@ function runKey(args) {
         profiles: { type: 'string' },
         hide: { type: 'string', multiple: true },
         write: { type: 'string' },
+        'write-profiles': { type: 'string' },
         clear: { type: 'boolean' },
       },
     });

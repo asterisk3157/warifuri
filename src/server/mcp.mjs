@@ -97,6 +97,26 @@ const BOOKING_TOOLS = new Set(['book', 'unbook']);
 // request that has not answered.
 const ASK_SECRETARY_WAIT_MAX = 90;
 
+// How long a guest holds a task when start does not say (hours), and the longest it may ask.
+export const GUEST_HOLD_HOURS = 4;
+export const GUEST_HOLD_MAX_HOURS = 24;
+// Where a guest says the results of a closed task are: a web address, or a place in the ledger
+// (warifuri:<id>, such as the task's own 下調べ or the task itself).
+const ARTIFACT_URL = /^(https?:\/\/\S+|warifuri:\S+)$/;
+
+// The rules workable gives with its list, every time, to an AI outside (guest) or an agent.
+function workableRules(guest) {
+  return [
+    '仕事のタスクには手を出しません。台帳が断ったものは、やり方を変えて通そうとしません。',
+    guest
+      ? `取るときは start に task_id だけを渡します。持てるのは ${GUEST_HOLD_HOURS} 時間(hours で ${GUEST_HOLD_MAX_HOURS} 時間まで)で、過ぎると自動で外れます。続けるときは、もう一度 start します。`
+      : '取るときは start で持ちます。',
+    '閉じるときは close に state: done と、1行の result と、成果の置き場所(artifacts。URL か warifuri:<id>)を渡します。自分の機器の中にしかない成果は、置き場所になりません。',
+    '終わらないときは release に、どこで止めたかを next に1行書いて手放します。',
+    '外の AI が閉じたタスクは、ユーザーの確認待ちに並びます。メールの送信、購入、公開など外に出る操作はせず、下書きまでにします。',
+  ];
+}
+
 // Only the arguments that were given, so the ledger sees what the caller meant to change.
 const given = (args) => Object.fromEntries(Object.entries(args).filter(([, v]) => v !== undefined));
 
@@ -117,7 +137,7 @@ function buildServer(ledger, device, knowledge, thread = null, secretaryDevice =
   const writer = { actor: device.actor, device: device.name };
   // A device with a scope (a guest) gets only the tools its scope allows, each wrapped so it
   // sees only what it may (scope.mjs). Other devices get every tool as it is.
-  const tools = device.scope ? scopedRegistrar(server, ledger, device.scope) : server;
+  const tools = device.scope ? scopedRegistrar(server, ledger, device.scope, device.name) : server;
 
   tools.registerTool(
     'board',
@@ -151,6 +171,20 @@ function buildServer(ledger, device, knowledge, thread = null, secretaryDevice =
         }),
         ...(secretaryDevice === undefined ? {} : { secretary: secretaryDevice && (chat ? chat.on : true) ? 'on' : 'off' }),
       }),
+  );
+
+  tools.registerTool(
+    'workable',
+    {
+      description:
+        '取ってよい仕事: the tasks an AI may take and finish in its own cloud, with nothing on the person\'s devices. ' +
+        'Marked cloud_ok, mode ai_worker, ready, held by nobody, every task before it closed. Not scored: in the order ' +
+        'the person gave (priority), then by due date, then oldest first. rules says how to take, finish and report one; ' +
+        'read it every time.',
+      inputSchema: {},
+      annotations: readOnly,
+    },
+    async () => result({ rules: workableRules(Boolean(device.scope)), tasks: ledger.workable() }),
   );
 
   tools.registerTool(
@@ -534,7 +568,8 @@ function registerWriteTools(server, ledger, device, { write, writer, knowledge, 
       'decide the order when you create the task (after: [] says it runs alongside them on purpose). When you make a goal ' +
       'and its tasks, create them in the order they will be done, each with after set to the one before. ' +
       'only_at: "home" when it can be done only at home (it needs the home network, such as a company VPN); left out, ' +
-      'anywhere. priority: the order the person gave among their tasks (1 first), only from their word.',
+      'anywhere. priority: the order the person gave among their tasks (1 first), only from their word. ' +
+      'cloud_ok: true when an AI outside can finish it in its own cloud, with nothing on the person\'s devices (workable lists those).',
     {
       title: z.string(),
       body: z.string().optional(),
@@ -549,6 +584,7 @@ function registerWriteTools(server, ledger, device, { write, writer, knowledge, 
       delegated: z.boolean().optional(),
       only_at: z.enum(ONLY_AT).optional(),
       priority: z.number().int().optional(),
+      cloud_ok: z.boolean().optional(),
       after: z.array(z.string().min(1)).optional(),
     },
     async (args) => {
@@ -571,7 +607,7 @@ function registerWriteTools(server, ledger, device, { write, writer, knowledge, 
     'Change fields of a goal or task. Only the fields given change; null clears one. Goals take title, outcome, due, ' +
       'due_provisional, mode, human_led, profile; tasks take title, body, done_when, due, due_provisional, mode, load, ' +
       'goal_id, estimate_min, place_id, next, delegated, only_at ("home": only at home; null: anywhere), priority ' +
-      '(the order the person gave, 1 first; null: none), prep_wanted (true: ask for a 下調べ of the task, so it is looked ' +
+      '(the order the person gave, 1 first; null: none), cloud_ok (true: an AI outside can finish it in its own cloud), prep_wanted (true: ask for a 下調べ of the task, so it is looked ' +
       'into first; false: take the ask back). State changes go through close, defer, wait, start and release.',
     {
       id: z.string().min(1),
@@ -591,6 +627,7 @@ function registerWriteTools(server, ledger, device, { write, writer, knowledge, 
       delegated: z.boolean().optional(),
       only_at: z.enum(ONLY_AT).nullable().optional(),
       priority: z.number().int().nullable().optional(),
+      cloud_ok: z.boolean().optional(),
       profile: clearable,
       prep_wanted: z.boolean().optional(),
     },
@@ -617,12 +654,16 @@ function registerWriteTools(server, ledger, device, { write, writer, knowledge, 
       'place: the place id, or the directory you work in (the deepest place containing it on this device). ' +
       'This device holds one task per place: release the one you hold there (with next) before starting another. ' +
       'A task held elsewhere moves here. A task whose earlier tasks are still open can be started; the answer names them in open_before.',
-    { task_id: z.string().min(1), place: z.string().min(1) },
-    async ({ task_id: taskId, place: value }) => {
-      const place = resolvePlace(ledger, device.name, value);
+    device.scope
+      ? { task_id: z.string().min(1), hours: z.number().positive().max(GUEST_HOLD_MAX_HOURS).optional() }
+      : { task_id: z.string().min(1), place: z.string().min(1) },
+    async ({ task_id: taskId, place: value, hours }) => {
+      // A guest has no directories: it holds with no place, for a while (原則: 外の AI の持ち).
+      const place = device.scope ? { id: null } : resolvePlace(ledger, device.name, value);
+      const expiresAt = device.scope ? new Date(Date.now() + (hours ?? GUEST_HOLD_HOURS) * 3600_000).toISOString() : null;
       const before = ledger.get(taskId)?.hold ?? null;
       try {
-        const task = ledger.start(taskId, { device: device.name, placeId: place.id }, writer);
+        const task = ledger.start(taskId, { device: device.name, placeId: place.id, expiresAt }, writer);
         const moved = before && (before.device !== device.name || before.place_id !== place.id);
         // The order is a plan, not a lock (原則3): starting early is allowed, and said.
         const open = ledger.openBefore(taskId);
@@ -727,9 +768,18 @@ function registerWriteTools(server, ledger, device, { write, writer, knowledge, 
       learned: z.string().optional(),
       learned_people: z.string().optional(),
       next: z.string().optional(),
+      artifacts: z.array(z.object({ label: z.string().optional(), url: z.string() })).optional(),
     },
-    async ({ id, state, learned_people: learnedPeople, ...extra }) => {
-      const closed = ledger.setState(id, state, given(extra), writer);
+    async ({ id, state, learned_people: learnedPeople, artifacts, ...extra }) => {
+      // 原則7: what an AI outside made is checked where it lies, so it says where.
+      if (artifacts !== undefined) {
+        const bad = artifacts.filter((a) => !ARTIFACT_URL.test(a.url.trim()));
+        if (bad.length) return refusal([`成果の置き場所(artifacts の url)は、URL か warifuri:<id> です(${bad.map((a) => a.url).join(', ')})`]);
+      }
+      if (device.scope && state === 'done' && !(artifacts?.length)) {
+        return refusal(['外の AI が閉じるときは、成果の置き場所を artifacts に1つ以上渡します(URL か warifuri:<id>)。自分の機器の中にしかない成果は置き場所になりません(原則7)']);
+      }
+      const closed = ledger.setState(id, state, { ...given(extra), ...(artifacts?.length ? { artifacts } : {}) }, writer);
       const out = { ...closed };
       // A 下調べ that was there but is not rated: ask for one, without stopping the close.
       const unrated = ledger.preps(id).filter((p) => p.rating === null);
@@ -1589,6 +1639,8 @@ function threadOf(ledger, req) {
 
 async function handleMcp(ledger, knowledge, req, res, secretaryDevice, chat, extra = {}) {
   const name = req.auth.extra.device;
+  // Holds whose end has passed are let go before anything reads them.
+  ledger.expireHolds();
   const server = buildServer(ledger, { name, actor: actorFor(req.auth), scope: ledger.deviceScope(name) }, knowledge, threadOf(ledger, req), secretaryDevice, chat, extra);
   const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
   res.on('close', () => {

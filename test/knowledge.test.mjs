@@ -343,7 +343,7 @@ test('rename_profile moves the folder and every use of the name; delete_profile 
   assert.equal(fs.existsSync(dir), false);
   assert.equal(ledger.get(goal.id).profile, 'ゼミ');
   assert.equal(ledger.listPlaces().find((p) => p.id === places.lab.id).profile, 'ゼミ');
-  assert.deepEqual(ledger.deviceScope('muse'), { profiles: ['ゼミ', '仕事'], hide: { ゼミ: ['people'] }, write: ledger.deviceScope('muse').write });
+  assert.deepEqual(ledger.deviceScope('muse'), { profiles: ['ゼミ', '仕事'], hide: { ゼミ: ['people'] }, write: ledger.deviceScope('muse').write, write_profiles: null });
   assert.equal(JSON.parse(ledger.getSettings('week').slots)[0].profile, 'ゼミ');
   assert.equal(ledger.profileUsage('研究').empty, true);
   assert.equal(ledger.profileUsage('ゼミ').people, 1);

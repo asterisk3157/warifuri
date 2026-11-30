@@ -305,6 +305,7 @@ export function checkTask(row, ctx = {}) {
   }
   if (!isText(row.next)) p.push('次の一手(next)は文字列です');
   if (!isFlag(row.delegated)) p.push('delegated(任せるの印)は 0 か 1 です');
+  if (row.cloud_ok !== undefined && !isFlag(row.cloud_ok)) p.push('cloud_ok(クラウドでできる印)は 0 か 1 です');
   if (row.only_at !== null && row.only_at !== undefined && !ONLY_AT.includes(row.only_at)) {
     p.push(`できる場所(only_at)は ${ONLY_AT.join(', ')}(家だけ)か、空(どこでも)です`);
   }

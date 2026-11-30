@@ -5,15 +5,39 @@
 // never a place, since it has no directories); after, what it may not see is taken out of the
 // answer. A goal, task, habit or place of a profile it may not see answers as if it were not
 // there. 下調べ (prep) is written, and offered by prep_candidates, only for tasks of a profile it
-// sees in full (details not hidden).
+// sees in full (details not hidden); with write_profiles set, only for tasks of those profiles.
+// A guest holds (start), lets go of (release) and closes (close) only tasks of its
+// write_profiles marked cloud_ok, with no place and for a while (the hold ends by itself), and
+// closes only what it holds. workable shows it only what it may take.
 
-import { seesProfile, hides } from '../ledger/scope.mjs';
+import { seesProfile, hides, writesProfile } from '../ledger/scope.mjs';
 
-export const GUEST_READ_TOOLS = ['board', 'get', 'search', 'flow', 'schedule', 'free_time', 'timetable', 'people', 'context', 'prep_candidates'];
+export const GUEST_READ_TOOLS = ['board', 'get', 'search', 'flow', 'schedule', 'free_time', 'timetable', 'people', 'context', 'prep_candidates', 'workable'];
 
-// Whether the scope may write 下調べ to (and be offered) a task of this profile: a profile it
-// sees, with the details not hidden. A task with no profile always may.
-export const prepAllowed = (scope, profile) => seesProfile(scope, profile) && !hides(scope, profile ?? null, 'details');
+// Whether the scope may write 下調べ to (and be offered) a task of this profile. With
+// write_profiles set, as writesProfile says; otherwise a profile it sees, with the details not
+// hidden, and a task with no profile always may.
+export const prepAllowed = (scope, profile) =>
+  Array.isArray(scope.write_profiles) ? writesProfile(scope, profile ?? null) : seesProfile(scope, profile) && !hides(scope, profile ?? null, 'details');
+
+// Why the scope may not hold or close the task, or null when it may. verb: 持てません, etc.
+function writeRefusal(ledger, scope, taskId, verb) {
+  const task = typeof taskId === 'string' ? ledger.get(taskId) : null;
+  if (task?.kind !== 'task' || !seesProfile(scope, task.profile ?? null)) return errorResult(`${taskId} というタスクはありません`);
+  if (!Array.isArray(scope.write_profiles)) {
+    return errorResult(`この鍵では、タスクを${verb}。書いてよいプロフィール(write_profiles)が決まっていません`);
+  }
+  if (!task.profile) return errorResult(`プロフィールの付いていないタスクは、仕事かどうかが分からないので、この鍵では${verb}`);
+  if (!writesProfile(scope, task.profile)) return errorResult(`プロフィール ${task.profile} のタスクは、この鍵では${verb}`);
+  return null;
+}
+
+// Why the device may not let go of or close the task: it must be the one holding it.
+function holdRefusal(ledger, device, taskId) {
+  const hold = ledger.get(taskId)?.hold ?? null;
+  if (!hold || hold.device !== device) return errorResult(`タスク ${taskId} は、この鍵では持っていません。先に start で持ちます`);
+  return null;
+}
 
 // What is kept of a goal or task whose profile hides its details.
 const TASK_KEEP = ['id', 'kind', 'title', 'state', 'due', 'due_provisional', 'goal_id', 'profile', 'mode', 'created_at', 'updated_at', 'closed_at', 'open_before', 'actionable'];
@@ -63,6 +87,33 @@ function needProfile(scope, { place, profile }, tool, what) {
 }
 
 const GUARDS = {
+  workable: {
+    after: (ledger, scope, out) => {
+      if (!Array.isArray(scope.write_profiles)) {
+        return { ...out, tasks: [], notice: 'この鍵には、書いてよいプロフィール(write_profiles)が決まっていないので、取ってよい仕事はありません' };
+      }
+      return { ...out, tasks: out.tasks.filter((t) => writesProfile(scope, t.profile ?? null)) };
+    },
+  },
+  start: {
+    before: (ledger, scope, args) => {
+      if (args.place !== undefined) return errorResult('この鍵では place を使えません。start には task_id だけを渡します');
+      const refused = writeRefusal(ledger, scope, args.task_id, '持てません');
+      if (refused) return refused;
+      const task = ledger.get(args.task_id);
+      if (!task.cloud_ok) return errorResult(`タスク ${args.task_id} には「クラウドでできる」の印がないので、この鍵では持てません`);
+      if (task.mode !== 'ai_worker') return errorResult(`タスク ${args.task_id} は AI だけで終わるタスク(mode: ai_worker)ではないので、この鍵では持てません`);
+      return null;
+    },
+  },
+  release: {
+    before: (ledger, scope, args, device) =>
+      writeRefusal(ledger, scope, args.task_id, '手放せません') ?? holdRefusal(ledger, device, args.task_id),
+  },
+  close: {
+    before: (ledger, scope, args, device) =>
+      writeRefusal(ledger, scope, args.id, '閉じられません') ?? holdRefusal(ledger, device, args.id),
+  },
   board: {
     before: (ledger, scope, args) => needProfile(scope, args, 'board'),
     after: (ledger, scope, out) => ({
@@ -159,14 +210,14 @@ const GUARDS = {
 
 // Stands in for the McpServer while the tools are registered: what registerTool is given for
 // a tool out of the scope is dropped, and the rest is registered wrapped.
-export function scopedRegistrar(server, ledger, scope) {
+export function scopedRegistrar(server, ledger, scope, device = null) {
   const allowed = new Set([...GUEST_READ_TOOLS, ...scope.write]);
   return {
     registerTool(name, config, handler) {
       if (!allowed.has(name)) return null;
       const guard = GUARDS[name] ?? {};
       return server.registerTool(name, config, async (args, extra) => {
-        const refused = guard.before?.(ledger, scope, args ?? {});
+        const refused = guard.before?.(ledger, scope, args ?? {}, device);
         if (refused) return refused;
         const out = await handler(args, extra);
         if (out?.isError || !guard.after || !out?.structuredContent) return out;
