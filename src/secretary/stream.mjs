@@ -50,6 +50,7 @@ const TOOL_STEPS = {
   report: ['write', '報告を書きました'],
   propose: ['write', '案を残しました'],
   proposal_done: ['write', '案に済みの印を付けました'],
+  withdraw_proposal: ['write', '案を取り下げました'],
   autonomy_outcome: ['write', '自律度に記録しました'],
   autonomy_set: ['write', '自律度を変えました'],
   ask: ['ask', '質問を出しました'],

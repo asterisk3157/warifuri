@@ -78,7 +78,7 @@ const guarded = (fn) => async (args) => {
 // What reply_options says back: the buttons are attached, the question is not written yet.
 const REPLY_OPTIONS_NEXT = 'ボタンを付けました。返事の本文に、ボタンで答える問いをそのまま書いてください。ボタンのことは書きません。';
 const SECRETARY_TOOLS = new Set([
-  'report', 'propose', 'proposal_done', 'ask', 'withdraw_ask', 'reply_options', 'show_calendar', 'autonomy_outcome', 'autonomy_set',
+  'report', 'propose', 'proposal_done', 'withdraw_proposal', 'ask', 'withdraw_ask', 'reply_options', 'show_calendar', 'autonomy_outcome', 'autonomy_set',
   // Tidying the knowledge: moving the inbox in, splitting, marking stale (原則22). Agents' notes
   // reach the knowledge only through the secretary, so only it rewrites those files.
   'sort_inbox', 'split_knowledge', 'mark_stale',
@@ -409,7 +409,8 @@ function buildServer(ledger, device, knowledge, thread = null, secretaryDevice =
         "Read the secretary's proposals (made with propose) in the order to act on them: { proposals: [{ id, autonomy_kind, " +
         'title, body, about, state, answer, answered_at, done_at, done_note, created_at }] }. which: to_do (the default: ' +
         "approved or changed by the person and not carried out yet; answer holds the person's words for changed), open " +
-        `(not answered yet), or recent (any state, newest first). limit: how many (default ${MESSAGES_DEFAULT}, at most ${MESSAGES_MAX}).`,
+        '(not answered yet; close one no longer wanted, such as one whose day has passed, with withdraw_proposal), or ' +
+        `recent (any state, withdrawn ones too, newest first). limit: how many (default ${MESSAGES_DEFAULT}, at most ${MESSAGES_MAX}).`,
       inputSchema: { which: z.enum(['to_do', 'open', 'recent']).optional(), limit: z.number().optional() },
       annotations: readOnly,
     },
@@ -1333,6 +1334,19 @@ function registerWriteTools(server, ledger, device, { write, writer, knowledge, 
       'what the person approved, so it is not done twice.',
     { id: z.string().min(1), note: z.string().optional() },
     async ({ id, note }) => result(ledger.markProposalDone(id, { note }, writer)),
+  );
+
+  tool(
+    'withdraw_proposal',
+    'Withdraw proposals that are no longer wanted without asking the person: open ones whose day has passed with no ' +
+      'answer, or approved ones that cannot be carried out any more. ids: the proposals (from proposals). reason: a few ' +
+      'words of why (left out: 期限切れ). Their state becomes withdrawn and nothing is counted for their autonomy kind ' +
+      '(neither an approval nor a refusal), so do not call autonomy_outcome for them. A question (ask) still waiting ' +
+      'that asks only about these proposals is withdrawn with them (asks_withdrawn); one that also asks about something ' +
+      'else stays (asks_left): withdraw it with withdraw_ask if it is no longer needed. Tell the person in a line which ' +
+      'proposals you withdrew. Returns { proposals, asks_withdrawn, asks_left }.',
+    { ids: z.array(z.string().min(1)), reason: z.string().optional() },
+    async ({ ids, reason }) => result(ledger.withdrawProposals(ids, given({ reason }), writer)),
   );
 
   tool(

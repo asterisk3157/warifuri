@@ -1867,7 +1867,17 @@ export function openLedger(path, options = {}) {
 
   // The oldest question in a thread still waiting for an answer ({ id }), or undefined.
   const openAsk = (threadId) =>
-    one("SELECT id FROM messages WHERE thread_id = ? AND kind = 'ask' AND state = 'open' ORDER BY rowid LIMIT 1", threadId);
+    one("SELECT id, body, created_at FROM messages WHERE thread_id = ? AND kind = 'ask' AND state = 'open' ORDER BY rowid LIMIT 1", threadId);
+
+  // Why a new ask is refused while one is waiting: which question is still waiting (its id,
+  // when it was asked and what it asks), and the two ways on, so the request behind the new
+  // ask is not left stopped without a word.
+  const waitingProblems = (waiting) => [
+    `まだ答えを待っている質問があります(${waiting.id}、${waiting.created_at} に聞いたもの)。この会話で出せる質問は1度に1つです`,
+    `待っている質問: ${waiting.body.replace(/\n+/g, ' / ')}`,
+    `その質問がもう要らないなら、withdraw_ask で ${waiting.id} を取り下げてから、聞き直します`,
+    'まだ要るなら、聞きたいことを1回の ask にまとめ直すか、前の質問の答えを待っていて次の頼みが止まっていることを、本人に返事の本文で伝えます。黙って止めません',
+  ];
 
   // 質問(ask): the secretary's questions in a thread (the secretary's conversation unless
   // thread names another), open until the person answers each one.
@@ -1892,7 +1902,7 @@ export function openLedger(path, options = {}) {
       if (threadId === null) threadId = ensureThread(SECRETARY_THREAD.kind, w).id;
       // One card at a time: the person answers all of it before the next one comes.
       const waiting = openAsk(threadId);
-      if (waiting) throw new LedgerError([`まだ答えを待っている質問があります(${waiting.id})。聞きたいことは1回の ask に${ASK_QUESTIONS_MAX}問までまとめ、答えが届いてから次を聞きます`]);
+      if (waiting) throw new LedgerError(waitingProblems(waiting));
       const body = checked.questions.map((q) => `【${q.header}】${q.question}`).join('\n');
       const data = { questions: checked.questions, answers: checked.questions.map(() => null) };
       return insertMessage({ thread_id: threadId, role: 'secretary', kind: 'ask', body, state: 'open', data }, w);
@@ -1949,8 +1959,11 @@ export function openLedger(path, options = {}) {
     return transaction(() => {
       const t = nowIso();
       const answer = { picked, other, at: t };
-      const proposal = q.proposal ? messageRow(q.proposal) : null;
-      const kind = q.kind ?? proposal?.autonomy_kind ?? null;
+      // A proposal withdrawn since it was asked about (withdrawProposal) takes no answer, and
+      // the answer is not counted for its autonomy kind.
+      const named = q.proposal ? messageRow(q.proposal) : null;
+      const proposal = named && named.state !== 'withdrawn' ? named : null;
+      const kind = named && !proposal ? null : (q.kind ?? proposal?.autonomy_kind ?? null);
       const about = q.about ?? proposal?.about ?? undefined;
       const notes = [];
       if (old) {
@@ -2110,6 +2123,62 @@ export function openLedger(path, options = {}) {
       updateRow('messages', MESSAGE_COLUMNS, next);
       record(w, 'message', id, 'done', diff(before, next, MESSAGE_COLUMNS));
       return messageRow(id);
+    });
+  }
+
+  // 取り下げ of proposals: the secretary closes proposals that are no longer wanted, such as
+  // ones whose day has passed with no answer, without the person answering them. Open ones,
+  // and approved (or changed) ones not carried out yet, may be withdrawn. Their state becomes
+  // withdrawn, with the reason in data.withdrawn; nothing is recorded for the autonomy kind,
+  // so neither an approval nor a refusal is counted. A question (ask) still open or answered
+  // あとで whose every question is about a proposal withdrawn now (or before) is withdrawn
+  // too, with the same reason. Returns { proposals, asks_withdrawn, asks_left }: asks_left
+  // names the open questions that ask about one of them together with something else; they
+  // stay, and an answer to them no longer touches the withdrawn proposal.
+  function withdrawProposals(ids, fields, opts) {
+    const w = requireWriter(opts);
+    const input = fields ?? {};
+    const problems = unknownFields(input, ['reason']);
+    const list = Array.isArray(ids) ? [...new Set(ids)] : [];
+    if (!list.length) problems.push('取り下げる案の id を1つ以上渡します');
+    if (list.length > MESSAGES_MAX) problems.push(`1度に取り下げられる案は ${MESSAGES_MAX} 件までです`);
+    const rows = list.map((id) => messageRow(id));
+    rows.forEach((row, i) => {
+      const id = list[i];
+      if (!row || row.kind !== 'proposal') problems.push(`${id} という案はありません`);
+      else if (row.state === 'withdrawn') problems.push(`案 ${id} は、もう取り下げています`);
+      else if (row.state === 'refused') problems.push(`案 ${id} は、もう断られています`);
+      else if (row.done_at) problems.push(`案 ${id} は、もう行っています`);
+    });
+    const reason = tidyText(input.reason) || '期限切れ';
+    if (input.reason !== undefined && input.reason !== null && typeof input.reason !== 'string') problems.push('reason は文字で書きます');
+    else if (charLength(reason) > WITHDRAW_REASON_MAX) problems.push(`reason は${WITHDRAW_REASON_MAX}文字までです`);
+    if (problems.length) throw new LedgerError(problems);
+    return transaction(() => {
+      const t = nowIso();
+      for (const before of rows) {
+        const next = { ...before, state: 'withdrawn', data: { ...(before.data ?? {}), withdrawn: { reason, at: t, state: before.state } } };
+        updateRow('messages', MESSAGE_COLUMNS, next);
+        record(w, 'message', before.id, 'withdraw', { state: [before.state, 'withdrawn'], reason });
+      }
+      const gone = new Set(list);
+      const isGone = (pid) => gone.has(pid) || messageRow(pid)?.state === 'withdrawn';
+      const asksWithdrawn = [];
+      const asksLeft = [];
+      for (const r of all(`SELECT ${MESSAGE_COLUMNS.join(', ')} FROM messages WHERE kind = 'ask' AND state IN ('open','later') ORDER BY rowid`)) {
+        const a = messageView(r);
+        const qs = a.data?.questions ?? [];
+        if (!qs.some((q) => q.proposal && gone.has(q.proposal))) continue;
+        if (qs.every((q) => q.proposal && isGone(q.proposal))) {
+          const next = { ...a, state: 'withdrawn', answered_at: t, data: { ...a.data, withdrawn: { reason, at: t } } };
+          updateRow('messages', MESSAGE_COLUMNS, next);
+          record(w, 'message', a.id, 'withdraw', { state: [a.state, 'withdrawn'], reason });
+          asksWithdrawn.push(a.id);
+        } else {
+          asksLeft.push(a.id);
+        }
+      }
+      return { proposals: list.map((id) => messageRow(id)), asks_withdrawn: asksWithdrawn, asks_left: asksLeft };
     });
   }
 
@@ -2681,6 +2750,7 @@ export function openLedger(path, options = {}) {
     answerProposal,
     listProposals,
     markProposalDone,
+    withdrawProposals,
     blocks,
     getSettings,
     setSettings,
