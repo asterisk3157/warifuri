@@ -37,6 +37,7 @@ import { freeTimeFor, bookingPlaceProblems, FREE_TIME_MAX_DAYS } from '../ledger
 import { timetableFor, TIMETABLE_MAX_DAYS } from '../ledger/timetable.mjs';
 import {
   readContext, writeNote, noteRecordChanges, secretaryConfigured, finishPeopleImport, readProfileDefaults, writeProfileDefaults, profileFolders, PROFILE_FIELDS, RECORD_TEXT_CHARS,
+  profileContents, renameProfileFolder, retireProfileFolder,
 } from '../knowledge/profiles.mjs';
 import { briefFor } from '../knowledge/brief.mjs';
 import { listEntries, sortInbox, splitKnowledge, markStale, SPLIT_LINES } from '../knowledge/tidy.mjs';
@@ -78,7 +79,7 @@ const guarded = (fn) => async (args) => {
 // What reply_options says back: the buttons are attached, the question is not written yet.
 const REPLY_OPTIONS_NEXT = 'ボタンを付けました。返事の本文に、ボタンで答える問いをそのまま書いてください。ボタンのことは書きません。';
 const SECRETARY_TOOLS = new Set([
-  'report', 'propose', 'proposal_done', 'ask', 'withdraw_ask', 'reply_options', 'show_calendar', 'autonomy_outcome', 'autonomy_set',
+  'report', 'propose', 'proposal_done', 'withdraw_proposal', 'ask', 'withdraw_ask', 'reply_options', 'show_calendar', 'autonomy_outcome', 'autonomy_set',
   // Tidying the knowledge: moving the inbox in, splitting, marking stale (原則22). Agents' notes
   // reach the knowledge only through the secretary, so only it rewrites those files.
   'sort_inbox', 'split_knowledge', 'mark_stale',
@@ -409,7 +410,8 @@ function buildServer(ledger, device, knowledge, thread = null, secretaryDevice =
         "Read the secretary's proposals (made with propose) in the order to act on them: { proposals: [{ id, autonomy_kind, " +
         'title, body, about, state, answer, answered_at, done_at, done_note, created_at }] }. which: to_do (the default: ' +
         "approved or changed by the person and not carried out yet; answer holds the person's words for changed), open " +
-        `(not answered yet), or recent (any state, newest first). limit: how many (default ${MESSAGES_DEFAULT}, at most ${MESSAGES_MAX}).`,
+        '(not answered yet; close one no longer wanted, such as one whose day has passed, with withdraw_proposal), or ' +
+        `recent (any state, withdrawn ones too, newest first). limit: how many (default ${MESSAGES_DEFAULT}, at most ${MESSAGES_MAX}).`,
       inputSchema: { which: z.enum(['to_do', 'open', 'recent']).optional(), limit: z.number().optional() },
       annotations: readOnly,
     },
@@ -1103,6 +1105,67 @@ function registerWriteTools(server, ledger, device, { write, writer, knowledge, 
     },
   );
 
+  // 原則8: the profiles are the person's to name and to remove.
+  const PROFILE_BY_PERSON = 'プロフィールの名前を変える・消すのは本人が決めます。本人がこの会話でそう決めたときだけ by_person: true を付けます。そうでなければ、本人に提案して了承を得ます';
+
+  tool(
+    'rename_profile',
+    'Rename a profile, only on the person\'s word (by_person: true): its folder of knowledge, and in the ledger every goal, ' +
+      'place, person\'s membership, item and memo of it, the guest devices\' scopes and the week\'s slots that name it. The ' +
+      'tasks follow their goal or place. to must be a name not in use: two profiles are not merged. Records written ' +
+      'before keep the old name. Returns { profile, folder, moved }.',
+    { profile: z.string().min(1), to: z.string().min(1), by_person: z.boolean().optional() },
+    async ({ profile, to, by_person: byPerson }) => {
+      const home = knowledgeHome(knowledge);
+      if (byPerson !== true) return refusal([PROFILE_BY_PERSON]);
+      const from = profile.normalize('NFC');
+      const next = to.trim().normalize('NFC');
+      const usage = ledger.profileUsage(from);
+      const hasFolder = profileFolders(home).includes(from);
+      if (usage.empty && !hasFolder) return refusal([`プロフィール「${from}」はありません`]);
+      if (profileFolders(home).includes(next) || !ledger.profileUsage(next).empty) {
+        return refusal([`プロフィール「${next}」は、もうあります。2つをまとめることはできません。中身を移してから、空になった方を delete_profile で消します`]);
+      }
+      const moved = renameProfileFolder(home, from, next);
+      try {
+        const out = ledger.renameProfile(from, next, writer);
+        return result({ profile: next, before: from, folder: moved, moved: out.moved });
+      } catch (err) {
+        if (moved) renameProfileFolder(home, next, from);
+        throw err;
+      }
+    },
+  );
+
+  tool(
+    'delete_profile',
+    'Delete an empty profile, only on the person\'s word (by_person: true). It must have nothing left: no goals, places, ' +
+      'people, items or memos of it, no guest device or week slot naming it, and no files in its folder other than ' +
+      'profile.yaml and empty knowledge.md or inbox.md. Otherwise it is refused with what is left, so nothing is lost: ' +
+      'move or close those first (update a goal\'s profile, place for a place, sort_inbox for the inbox). The folder is ' +
+      'moved to profiles/.deleted, not removed. Returns { profile, folder }.',
+    { profile: z.string().min(1), by_person: z.boolean().optional() },
+    async ({ profile, by_person: byPerson }) => {
+      const home = knowledgeHome(knowledge);
+      if (byPerson !== true) return refusal([PROFILE_BY_PERSON]);
+      const name = profile.normalize('NFC');
+      const usage = ledger.profileUsage(name);
+      const hasFolder = profileFolders(home).includes(name);
+      if (usage.empty && !hasFolder) return refusal([`プロフィール「${name}」はありません`]);
+      const left = [];
+      const counts = [['goals', 'ゴール'], ['places', '作業フォルダ'], ['people', '人'], ['items', '人の項目'], ['memos', '人のメモ'], ['week_slots', '週の型の枠']];
+      for (const [k, label] of counts) if (usage[k]) left.push(`${label}が ${usage[k]} 件あります`);
+      if (usage.devices.length) left.push(`外の AI の範囲に入っています(${usage.devices.join('、')})`);
+      const files = profileContents(home, name);
+      if (files.length) left.push(`フォルダにファイルがあります: ${files.slice(0, 20).join('、')}${files.length > 20 ? ` ほか ${files.length - 20} 件` : ''}`);
+      if (left.length) return refusal([`プロフィール「${name}」には、まだ中身があるので消しません。先に移すか閉じます`, ...left]);
+      const folder = retireProfileFolder(home, name);
+      ledger.recordKnowledge(name, 'delete', { folder }, writer);
+      return result({ profile: name, folder });
+    },
+    { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
+  );
+
   tool(
     'reopen',
     'Bring a done or discarded goal or task back to ready; its result or reason is cleared.',
@@ -1333,6 +1396,19 @@ function registerWriteTools(server, ledger, device, { write, writer, knowledge, 
       'what the person approved, so it is not done twice.',
     { id: z.string().min(1), note: z.string().optional() },
     async ({ id, note }) => result(ledger.markProposalDone(id, { note }, writer)),
+  );
+
+  tool(
+    'withdraw_proposal',
+    'Withdraw proposals that are no longer wanted without asking the person: open ones whose day has passed with no ' +
+      'answer, or approved ones that cannot be carried out any more. ids: the proposals (from proposals). reason: a few ' +
+      'words of why (left out: 期限切れ). Their state becomes withdrawn and nothing is counted for their autonomy kind ' +
+      '(neither an approval nor a refusal), so do not call autonomy_outcome for them. A question (ask) still waiting ' +
+      'that asks only about these proposals is withdrawn with them (asks_withdrawn); one that also asks about something ' +
+      'else stays (asks_left): withdraw it with withdraw_ask if it is no longer needed. Tell the person in a line which ' +
+      'proposals you withdrew. Returns { proposals, asks_withdrawn, asks_left }.',
+    { ids: z.array(z.string().min(1)), reason: z.string().optional() },
+    async ({ ids, reason }) => result(ledger.withdrawProposals(ids, given({ reason }), writer)),
   );
 
   tool(

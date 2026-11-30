@@ -180,9 +180,12 @@ test('ask: あとで leaves the questions for later; answering one again changes
 test('ask: one card at a time: a new ask waits until every question of the open one is answered or put off', () => {
   const L = openLedger(':memory:', { now: ticking() });
   const a = L.ask({ questions: [Q(), Q({ header: '期日' })] }, SECRETARY);
-  assert.deepEqual(problemsOf(() => L.ask({ questions: [Q({ header: '別の件' })] }, SECRETARY)), [
-    `まだ答えを待っている質問があります(${a.id})。聞きたいことは1回の ask に4問までまとめ、答えが届いてから次を聞きます`,
-  ]);
+  // The refusal names the question still waiting, what it asks, and how to go on.
+  const waiting = problemsOf(() => L.ask({ questions: [Q({ header: '別の件' })] }, SECRETARY));
+  assert.ok(waiting[0].startsWith(`まだ答えを待っている質問があります(${a.id}、${a.created_at} に聞いたもの)`), waiting[0]);
+  assert.equal(waiting[1], '待っている質問: 【タスク整理】「調べもの」はどうしますか？ / 【期日】「調べもの」はどうしますか？');
+  assert.ok(waiting.some((x) => x.includes(`withdraw_ask で ${a.id} を取り下げて`)));
+  assert.ok(waiting.some((x) => x.includes('本人に返事の本文で伝えます')));
   L.answerAsk(a.id, { index: 0, picked: ['閉じる'] }, WEB);
   assert.ok(problemsOf(() => L.ask({ questions: [Q({ header: '別の件' })] }, SECRETARY))[0].startsWith('まだ答えを待っている'), 'one answer is not enough');
   // Another conversation has its own card.
@@ -209,6 +212,54 @@ test('ask: a question about an open proposal answers the proposal too; changing 
   assert.deepEqual([prop.state, prop.done_at], ['refused', null]);
   assert.equal(L.listAutonomy().kinds.find((k) => k.kind === 'reschedule_block').revokes, 1);
   assert.ok(problemsOf(() => L.ask({ questions: [Q({ proposal: p.id })] }, SECRETARY)).some((x) => /もう答えがあります/.test(x)));
+  L.close();
+});
+
+test('withdrawProposals: an open proposal whose day passed is closed without counting for autonomy, with the questions only about it', () => {
+  const L = openLedger(':memory:', { now: ticking() });
+  const kindOf = () => L.listAutonomy().kinds.find((k) => k.kind === 'reschedule_block');
+  const before = kindOf();
+  const p1 = L.propose({ kind: 'reschedule_block', title: '11/2 の予定を動かす', body: 'b' }, SECRETARY);
+  const p2 = L.propose({ kind: 'reschedule_block', title: '11/3 の予定を動かす', body: 'b' }, SECRETARY);
+  const p3 = L.propose({ kind: 'reschedule_block', title: '来週の予定を動かす', body: 'b' }, SECRETARY);
+  const opts = { options: [{ label: '動かす' }, { label: '動かさない' }] };
+  // One card about p1 alone; it is withdrawn with p1.
+  const a1 = L.ask({ questions: [Q({ header: '予定', proposal: p1.id, ...opts })] }, SECRETARY);
+  const out = L.withdrawProposals([p1.id, p2.id], {}, SECRETARY);
+  assert.deepEqual(out.proposals.map((x) => [x.id, x.state, x.data.withdrawn.reason, x.data.withdrawn.state]), [
+    [p1.id, 'withdrawn', '期限切れ', 'open'], [p2.id, 'withdrawn', '期限切れ', 'open'],
+  ]);
+  assert.deepEqual([out.asks_withdrawn, out.asks_left], [[a1.id], []]);
+  assert.equal(L.getMessage(a1.id).state, 'withdrawn');
+  assert.deepEqual(L.listProposals({ which: 'open' }).map((x) => x.id), [p3.id]);
+  assert.ok(L.listProposals({ which: 'recent' }).some((x) => x.id === p1.id && x.state === 'withdrawn'));
+  const after1 = kindOf();
+  assert.deepEqual([after1.approvals ?? null, after1.refusals ?? null, after1.level], [before.approvals ?? null, before.refusals ?? null, before.level]);
+  assert.equal(L.records(p1.id).at(-1).action, 'withdraw');
+  // A card about p3 and something else stays; its answer no longer touches p3 or autonomy.
+  const a2 = L.ask({ questions: [Q({ header: '予定', proposal: p3.id, ...opts }), Q({ header: 'ほか' })] }, SECRETARY);
+  const out2 = L.withdrawProposals([p3.id], { reason: '日が過ぎたため' }, SECRETARY);
+  assert.deepEqual([out2.asks_withdrawn, out2.asks_left], [[], [a2.id]]);
+  const counted = JSON.stringify(kindOf());
+  L.answerAsk(a2.id, { index: 0, picked: ['動かす'] }, WEB);
+  assert.equal(L.getMessage(p3.id).state, 'withdrawn');
+  assert.equal(JSON.stringify(kindOf()), counted, 'an answer about a withdrawn proposal is not counted');
+  // Refusals: twice, unknown, answered, done, and nothing given.
+  assert.ok(problemsOf(() => L.withdrawProposals([p1.id], {}, SECRETARY)).some((x) => /もう取り下げています/.test(x)));
+  assert.ok(problemsOf(() => L.withdrawProposals(['m_x'], {}, SECRETARY)).some((x) => /という案はありません/.test(x)));
+  assert.ok(problemsOf(() => L.withdrawProposals([], {}, SECRETARY)).some((x) => /1つ以上/.test(x)));
+  const p4 = L.propose({ kind: 'reschedule_block', title: '済んだ案', body: 'b' }, SECRETARY);
+  L.answerProposal(p4.id, { answer: 'approved' }, WEB);
+  L.markProposalDone(p4.id, { note: 'した' }, SECRETARY);
+  assert.ok(problemsOf(() => L.withdrawProposals([p4.id], {}, SECRETARY)).some((x) => /もう行っています/.test(x)));
+  const p5 = L.propose({ kind: 'reschedule_block', title: '断られた案', body: 'b' }, SECRETARY);
+  L.answerProposal(p5.id, { answer: 'refused' }, WEB);
+  assert.ok(problemsOf(() => L.withdrawProposals([p5.id], {}, SECRETARY)).some((x) => /断られています/.test(x)));
+  // An approved one not carried out yet may be withdrawn.
+  const p6 = L.propose({ kind: 'reschedule_block', title: 'できなくなった案', body: 'b' }, SECRETARY);
+  L.answerProposal(p6.id, { answer: 'approved' }, WEB);
+  assert.equal(L.withdrawProposals([p6.id], { reason: '前提が消えた' }, SECRETARY).proposals[0].data.withdrawn.state, 'approved');
+  assert.deepEqual(L.listProposals().map((x) => x.id), []);
   L.close();
 });
 

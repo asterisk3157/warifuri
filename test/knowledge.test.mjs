@@ -323,3 +323,50 @@ test('close with learned writes an agent note to the profile of the task, and ke
   const plain = (await call('create_task', { title: 'Plain', mode: 'ai_worker', place_id: places.lab.id })).data;
   assert.equal('noted' in (await call('close', { id: plain.id, state: 'done', result: 'ok' })).data, false);
 });
+
+test('rename_profile moves the folder and every use of the name; delete_profile removes only an empty one', async (t) => {
+  const { ledger, home, call, places, dir } = await start(t);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'knowledge.md'), '- 締切は金曜\n');
+  const goal = ledger.createGoal({ title: '論文', profile: '研究', mode: 'ai_worker' }, ACTOR);
+  ledger.addDevice('muse', ACTOR);
+  ledger.setDeviceScope('muse', { profiles: ['研究', '仕事'], hide: { 研究: ['people'] } }, ACTOR);
+  ledger.setSettings('week', { slots: JSON.stringify([{ days: 'weekdays', start: '09:00', end: '12:00', place: '研究室', profile: '研究' }]) }, ACTOR);
+  ledger.people.create({ name: '田中先生' }, { profile: '研究' }, ACTOR);
+
+  assert.match((await call('rename_profile', { profile: '研究', to: 'ゼミ' })).text, /本人が決めます/);
+  assert.match((await call('rename_profile', { profile: 'ない', to: 'ゼミ', by_person: true })).text, /ありません/);
+  const out = (await call('rename_profile', { profile: '研究', to: 'ゼミ', by_person: true })).data;
+  assert.deepEqual([out.profile, out.before, out.folder], ['ゼミ', '研究', true]);
+  assert.deepEqual(out.moved.devices, ['muse']);
+  assert.equal(fs.readFileSync(path.join(profileDir(home, 'ゼミ'), 'knowledge.md'), 'utf8'), '- 締切は金曜\n');
+  assert.equal(fs.existsSync(dir), false);
+  assert.equal(ledger.get(goal.id).profile, 'ゼミ');
+  assert.equal(ledger.listPlaces().find((p) => p.id === places.lab.id).profile, 'ゼミ');
+  assert.deepEqual(ledger.deviceScope('muse'), { profiles: ['ゼミ', '仕事'], hide: { ゼミ: ['people'] }, write: ledger.deviceScope('muse').write });
+  assert.equal(JSON.parse(ledger.getSettings('week').slots)[0].profile, 'ゼミ');
+  assert.equal(ledger.profileUsage('研究').empty, true);
+  assert.equal(ledger.profileUsage('ゼミ').people, 1);
+  // The new name must be free: two profiles are not merged.
+  fs.mkdirSync(profileDir(home, '仕事'), { recursive: true });
+  assert.match((await call('rename_profile', { profile: 'ゼミ', to: '仕事', by_person: true })).text, /もうあります/);
+
+  // A profile with something left is not deleted; what is left is named.
+  const left = (await call('delete_profile', { profile: 'ゼミ', by_person: true })).text;
+  for (const re of [/まだ中身がある/, /ゴールが 1 件/, /作業フォルダが 1 件/, /人が 1 件/, /週の型の枠が 1 件/, /外の AI の範囲/, /knowledge\.md/]) assert.match(left, re);
+  assert.equal(fs.existsSync(profileDir(home, 'ゼミ')), true);
+  assert.match((await call('delete_profile', { profile: '仕事' })).text, /本人が決めます/);
+
+  // An empty one (profile.yaml and a blank inbox only) is moved to profiles/.deleted.
+  fs.writeFileSync(path.join(profileDir(home, '仕事'), 'profile.yaml'), 'color: "#123456"\n');
+  fs.writeFileSync(path.join(profileDir(home, '仕事'), 'inbox.md'), '\n');
+  ledger.setDeviceScope('muse', { profiles: ['ゼミ'] }, ACTOR);
+  const del = (await call('delete_profile', { profile: '仕事', by_person: true })).data;
+  assert.equal(del.profile, '仕事');
+  assert.match(del.folder, /^profiles\/\.deleted\/仕事\./);
+  assert.equal(fs.existsSync(profileDir(home, '仕事')), false);
+  assert.equal(fs.existsSync(path.join(home, del.folder, 'profile.yaml')), true);
+  assert.deepEqual((await call('profile')).data.profiles.map((p) => p.profile), ['ゼミ']);
+  assert.match((await call('delete_profile', { profile: '仕事', by_person: true })).text, /ありません/);
+  assert.deepEqual(ledger.records('仕事').map((r) => r.action), ['delete']);
+});
