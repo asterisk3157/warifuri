@@ -213,3 +213,16 @@ test('MCP close: an agent may leave artifacts; a ledger place counts', async (t)
   assert.deepEqual(ledger.records(ids.work).at(-1).changes.artifacts.after, [{ label: null, url: `warifuri:${ids.work}` }]);
   assert.equal((await call(laptop, 'close', { id: ids.hobby, state: 'done', result: 'x' })).data.state, 'done');
 });
+
+test('MCP guest start and close: the 下調べ is shown, but a guest is not asked to rate it (it has no rate_prep)', async (t) => {
+  const { ledger, ids, connect } = await serve(t, MUSE);
+  ledger.writePrep(ids.hobby, { summary: '塗料の店を3つ見た' }, { actor: 'device-key', device: 'muse' });
+  const muse = await connect('muse');
+  const held = await call(muse, 'start', { task_id: ids.hobby });
+  assert.equal(held.data.prep.latest.summary, '塗料の店を3つ見た');
+  assert.doesNotMatch(held.data.prep.notice, /rate_prep/);
+  const closed = await call(muse, 'close', { id: ids.hobby, state: 'done', result: '塗料を決めた', artifacts: [{ url: 'https://example.com/paint' }] });
+  assert.equal(closed.data.state, 'done');
+  assert.equal('prep_unrated' in closed.data, false);
+  assert.doesNotMatch(closed.text, /rate_prep/);
+});
