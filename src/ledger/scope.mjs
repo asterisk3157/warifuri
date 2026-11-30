@@ -19,7 +19,7 @@
 //   still sees it (原則11): the ledger refuses, not the guest's prompt.
 
 export const HIDE_ITEMS = ['people', 'knowledge', 'details'];
-export const WRITE_TOOLS = ['note', 'ask_secretary', 'prep', 'start', 'release', 'close'];
+export const WRITE_TOOLS = ['note', 'ask_secretary', 'prep', 'start', 'release', 'close', 'create_task', 'add_check'];
 export const GUEST_WRITE = ['note', 'ask_secretary', 'prep'];
 
 const isList = (v) => Array.isArray(v) && v.every((s) => typeof s === 'string' && s.trim() !== '');

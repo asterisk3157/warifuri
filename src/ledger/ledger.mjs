@@ -80,7 +80,7 @@ const GOAL_COLUMNS = [
 const TASK_COLUMNS = [
   'id', 'title', 'body', 'done_when', 'goal_id', 'state', 'mode', 'load', 'estimate_min', 'due', 'due_provisional',
   'place_id', 'waiting_on', 'waiting_for', 'result', 'reason', 'defer_until', 'next', 'delegated', 'review',
-  'created_at', 'updated_at', 'closed_at', 'only_at', 'priority', 'prep_wanted_at', 'cloud_ok',
+  'created_at', 'updated_at', 'closed_at', 'only_at', 'priority', 'prep_wanted_at', 'cloud_ok', 'unverified',
 ];
 const HABIT_COLUMNS = ['id', 'title', 'rule', 'duration_min', 'goal_id', 'active', 'created_at', 'updated_at'];
 const PLACE_COLUMNS = ['id', 'name', 'profile', 'created_at', 'updated_at'];
@@ -97,8 +97,10 @@ const TASK_EDITABLE = [
   'next', 'delegated', 'only_at', 'priority', 'cloud_ok',
 ];
 const HABIT_EDITABLE = ['title', 'rule', 'duration_min', 'goal_id', 'active'];
-const FLAG_FIELDS = ['due_provisional', 'human_led', 'active', 'delegated', 'cloud_ok'];
+const FLAG_FIELDS = ['due_provisional', 'human_led', 'active', 'delegated', 'cloud_ok', 'unverified'];
 const REPORT_COLUMNS = ['id', 'kind', 'title', 'body', 'device', 'created_at'];
+const CHECK_COLUMNS = ['id', 'kind', 'title', 'body', 'url', 'task_id', 'profile', 'device', 'actor', 'state', 'note', 'decided_at', 'decided_by', 'created_at'];
+export const CHECK_KINDS = ['closed', 'pr', 'deploy', 'draft', 'outside', 'other'];
 // How many reports one read returns: by default, and at most.
 export const REPORTS_DEFAULT = 10;
 export const REPORTS_MAX = 50;
@@ -121,7 +123,7 @@ export const AGENT_THREAD = { kind: 'agent', title: 'エージェント' };
 // How many messages one read returns: by default, and at most.
 export const MESSAGES_DEFAULT = 50;
 export const MESSAGES_MAX = 200;
-const ID_PREFIX = { goal: 'g', task: 't', habit: 'h', place: 'p', booking: 'b', report: 'r', thread: 'c', message: 'm', attachment: 'a' };
+const ID_PREFIX = { goal: 'g', task: 't', habit: 'h', place: 'p', booking: 'b', report: 'r', thread: 'c', message: 'm', attachment: 'a', check: 'k' };
 const ID_CHARS = 'abcdefghijklmnopqrstuvwxyz0123456789';
 const DAY_MS = 24 * 60 * 60 * 1000;
 // A device's last_seen_at is written at most once in this long.
@@ -327,8 +329,8 @@ export function openLedger(path, options = {}) {
         'UNION ALL SELECT 1 FROM habits WHERE id = ? UNION ALL SELECT 1 FROM places WHERE id = ? ' +
         'UNION ALL SELECT 1 FROM bookings WHERE id = ? UNION ALL SELECT 1 FROM reports WHERE id = ? ' +
         'UNION ALL SELECT 1 FROM threads WHERE id = ? UNION ALL SELECT 1 FROM messages WHERE id = ? ' +
-        'UNION ALL SELECT 1 FROM attachments WHERE id = ?',
-      id, id, id, id, id, id, id, id, id,
+        'UNION ALL SELECT 1 FROM attachments WHERE id = ? UNION ALL SELECT 1 FROM checks WHERE id = ?',
+      id, id, id, id, id, id, id, id, id, id,
     );
   }
 
@@ -435,7 +437,7 @@ export function openLedger(path, options = {}) {
     const w = requireWriter(opts);
     const { after: afterIds, ...rest } = fields ?? {};
     const input = normalizeFlags(rest);
-    const problems = unknownFields(input, ['id', 'state', ...TASK_EDITABLE, ...ALL_STATE_FIELDS]);
+    const problems = unknownFields(input, ['id', 'state', 'unverified', ...TASK_EDITABLE, ...ALL_STATE_FIELDS]);
     const before = afterIds === undefined || afterIds === null ? [] : Array.isArray(afterIds) ? afterIds : [afterIds];
     for (const b of before) {
       if (typeof b !== 'string' || !getTaskRow(b)) problems.push(`先にやるタスク ${b} がありません`);
@@ -449,6 +451,7 @@ export function openLedger(path, options = {}) {
       estimate_min: input.estimate_min ?? null, due: input.due ?? null, due_provisional: input.due_provisional ?? 0,
       place_id: input.place_id ?? null, next: input.next ?? null, delegated: input.delegated ?? 0,
       only_at: input.only_at ?? null, priority: input.priority ?? null, cloud_ok: input.cloud_ok ?? 0,
+      unverified: input.unverified ?? 0,
       created_at: t, updated_at: t,
     };
     row = applyState(row, state, extra, t);
@@ -461,6 +464,8 @@ export function openLedger(path, options = {}) {
         db.prepare('INSERT INTO blocks (before_id, after_id, created_at) VALUES (?, ?, ?)').run(b, id, t);
         record(w, 'block', `${b}>${id}`, 'link', { before_id: b, after_id: id });
       }
+      // 原則19: a task made from text that came from outside waits for the person's look.
+      if (row.unverified === 1) addCheck({ kind: 'outside', title: row.title, body: row.body, task_id: id }, w);
       return taskView(getTaskRow(id));
     });
   }
@@ -646,6 +651,7 @@ export function openLedger(path, options = {}) {
     const place = placeId ?? null;
     const problems = [];
     if (CLOSED_STATES.includes(task.state)) problems.push(`タスク ${taskId} は閉じています(${task.state})。着手する前に reopen で戻します`);
+    if (task.unverified === 1) problems.push(`タスク ${taskId} は外から来て、まだユーザーが見ていません(外から・未確認)。確認待ちの一覧でユーザーが OK を出すまで着手しません(原則19)`);
     const dev = typeof device === 'string' ? getDeviceRow(device) : null;
     if (!dev) problems.push(`デバイス ${device} がありません。warifuri key add で登録します`);
     else if (dev.revoked_at !== null) problems.push(`デバイス ${device} のシークレットは取り消されています`);
@@ -730,7 +736,7 @@ export function openLedger(path, options = {}) {
   // in the order the person gave (priority), then by due date, then oldest first.
   function workable({ profiles = null } = {}) {
     const holds = allHolds();
-    return all(`${TASK_SELECT} WHERE t.cloud_ok = 1 AND t.mode = 'ai_worker' AND t.state = 'ready'`)
+    return all(`${TASK_SELECT} WHERE t.cloud_ok = 1 AND t.unverified = 0 AND t.mode = 'ai_worker' AND t.state = 'ready'`)
       .filter((r) => !holds.has(r.id) && openBefore(r.id).length === 0)
       .filter((r) => profiles === null || (r.profile !== null && profiles.includes(r.profile)))
       .sort((a, b) =>
@@ -738,6 +744,93 @@ export function openLedger(path, options = {}) {
         String(a.due ?? '9999').localeCompare(String(b.due ?? '9999')) ||
         a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id))
       .map((r) => ({ ...taskView(r, holds), actionable: true }));
+  }
+
+  // 確認待ち (checks): what an AI finished and the person has yet to look at. kind: closed (a
+  // task an AI outside closed), pr, deploy (a change put on a server), draft (such as a mail
+  // not sent), outside (a task made from text that came from outside, 原則19), other. title is
+  // required; url says where to look; task_id ties it to a task, whose profile it takes
+  // (otherwise profile as given).
+  const checkView = (r) => (r ? { ...r } : null);
+  function addCheck(fields, opts) {
+    const w = requireWriter(opts);
+    const input = fields ?? {};
+    const problems = unknownFields(input, ['kind', 'title', 'body', 'url', 'task_id', 'profile']);
+    if (!CHECK_KINDS.includes(input.kind)) problems.push(`確認待ちの種類(kind)は ${CHECK_KINDS.join(', ')} のどれかです`);
+    if (typeof input.title !== 'string' || input.title.trim() === '') problems.push('確認待ちには題(title)が要ります');
+    for (const f of ['body', 'url', 'profile']) {
+      if (input[f] !== undefined && input[f] !== null && typeof input[f] !== 'string') problems.push(`${f} は文字列です`);
+    }
+    const task = input.task_id === undefined || input.task_id === null ? null : getTaskRow(input.task_id);
+    if (input.task_id !== undefined && input.task_id !== null && !task) problems.push(`タスク ${input.task_id} がありません`);
+    if (problems.length) throw new LedgerError(problems);
+    const row = {
+      id: chooseId('check', undefined, problems), kind: input.kind, title: input.title.trim(), body: blank(input.body) ? null : input.body.trim(),
+      url: blank(input.url) ? null : input.url.trim(), task_id: task?.id ?? null, profile: task ? task.profile : (blank(input.profile) ? null : input.profile),
+      device: w.device ?? null, actor: w.actor, state: 'open', created_at: nowIso(),
+    };
+    return transaction(() => {
+      insert('checks', CHECK_COLUMNS, row);
+      record(w, 'check', row.id, 'create', diff(null, row, CHECK_COLUMNS));
+      return getCheck(row.id);
+    });
+  }
+
+  function getCheck(id) {
+    return checkView(one('SELECT * FROM checks WHERE id = ?', id));
+  }
+
+  // The checks in a state (open by default), oldest first; with closed ones, newest first.
+  function listChecks({ state = 'open', limit = 100 } = {}) {
+    if (state === 'open') return all("SELECT * FROM checks WHERE state = 'open' ORDER BY created_at, id").map(checkView);
+    return all("SELECT * FROM checks WHERE state <> 'open' ORDER BY decided_at DESC, id DESC LIMIT ?", limit).map(checkView);
+  }
+
+  // How many open checks there are, all and by the repository their url points at
+  // (github.com/<owner>/<repo>), for the rule on parallel work.
+  function checkCounts() {
+    const open = listChecks();
+    const byRepo = {};
+    for (const c of open) {
+      const m = /^https:\/\/github\.com\/([^/\s]+\/[^/\s#?]+)/.exec(c.url ?? '');
+      if (m) byRepo[m[1]] = (byRepo[m[1]] ?? 0) + 1;
+    }
+    return { open: open.length, by_repo: byRepo };
+  }
+
+  // The person's answer to a check: ok, or return (戻す) with a line why (note). Returning a
+  // check of a closed task reopens the task, with the note left as its next step; returning a
+  // check of a task from outside discards the task. OK on a task from outside clears its mark.
+  function decideCheck(id, { decision, note } = {}, opts) {
+    const w = requireWriter(opts);
+    const c = getCheck(id);
+    const problems = [];
+    if (!c) throw new LedgerError([`確認待ち ${id} はありません`]);
+    if (c.state !== 'open') problems.push(`確認待ち ${id} はもう答えが出ています(${c.state === 'ok' ? 'OK' : '戻した'})`);
+    if (!['ok', 'return'].includes(decision)) problems.push('答え(decision)は ok か return です');
+    if (note !== undefined && note !== null && typeof note !== 'string') problems.push('note は文字列です');
+    if (problems.length) throw new LedgerError(problems);
+    const line = blank(note) ? null : note.trim();
+    return transaction(() => {
+      const state = decision === 'ok' ? 'ok' : 'returned';
+      const t = nowIso();
+      db.prepare('UPDATE checks SET state = ?, note = ?, decided_at = ?, decided_by = ? WHERE id = ?').run(state, line, t, w.actor, id);
+      record(w, 'check', id, 'decide', { state: { before: 'open', after: state }, ...(line ? { note: { before: null, after: line } } : {}) });
+      const task = c.task_id ? getTaskRow(c.task_id) : null;
+      let taskOut = null;
+      if (task && c.kind === 'outside') {
+        if (decision === 'ok' && task.unverified === 1) {
+          const item = { kind: 'task', row: task, table: 'tasks', columns: TASK_COLUMNS };
+          taskOut = writeItem(item, { ...task, unverified: 0 }, w, 'update');
+        } else if (decision === 'return' && !CLOSED_STATES.includes(task.state)) {
+          taskOut = setState(task.id, 'discarded', { reason: line ?? '外から来たタスクを、ユーザーが見て取り下げた' }, w);
+        }
+      } else if (task && decision === 'return' && CLOSED_STATES.includes(task.state)) {
+        reopen(task.id, w);
+        taskOut = line ? update(task.id, { next: `戻された: ${line}` }, w) : taskView(getTaskRow(task.id));
+      }
+      return { ...getCheck(id), ...(taskOut ? { task: { id: taskOut.id, state: taskOut.state, unverified: taskOut.unverified } } : {}) };
+    });
   }
 
   // Lets go of every hold whose end has passed, as release does (a running task goes back to
@@ -2827,6 +2920,11 @@ export function openLedger(path, options = {}) {
     held,
     expireHolds,
     workable,
+    addCheck,
+    getCheck,
+    listChecks,
+    checkCounts,
+    decideCheck,
     createHabit,
     updateHabit,
     stopHabit,

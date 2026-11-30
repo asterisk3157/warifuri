@@ -100,7 +100,7 @@ test('scope: normalizeScope fills the guest defaults and refuses what it cannot 
   assert.deepEqual(normalizeScope({ profiles: ['趣味'], hide: { 仕事: ['details', 'people'] }, write: [] }).scope, {
     profiles: ['趣味'], hide: { 仕事: ['people', 'details'] }, write: [], write_profiles: null,
   });
-  assert.match(normalizeScope({ write: ['create_task'] }).problems.join('\n'), /note, ask_secretary, prep, start, release, close だけ/);
+  assert.match(normalizeScope({ write: ['book'] }).problems.join('\n'), /note, ask_secretary, prep, start, release, close, create_task, add_check だけ/);
   assert.match(normalizeScope({ hide: { 仕事: ['memos'] } }).problems.join('\n'), /知らないもの/);
   assert.match(normalizeScope({ hide: { 仕事: [] } }).problems.join('\n'), /1つ以上/);
   assert.match(normalizeScope({ other: 1 }).problems.join('\n'), /知らない項目/);
@@ -121,7 +121,7 @@ test('scope: a guest lists only the read tools and the writes it may make', asyn
   const { connect } = await start(t);
   const muse = await connect('muse');
   const names = (await muse.listTools()).tools.map((x) => x.name).sort();
-  assert.deepEqual(names, ['ask_secretary', 'board', 'context', 'flow', 'free_time', 'get', 'note', 'people', 'prep', 'prep_candidates', 'schedule', 'search', 'timetable', 'workable']);
+  assert.deepEqual(names, ['ask_secretary', 'board', 'context', 'flow', 'free_time', 'get', 'note', 'people', 'prep', 'prep_candidates', 'schedule', 'search', 'timetable', 'workable', 'checks'].sort());
 });
 
 test('scope: write [] leaves a read-only guest; profiles keeps out the others', async (t) => {
@@ -321,7 +321,7 @@ test('scope: key add --guest --hide makes a scoped key, key scope shows and clea
   assert.match(run('key', 'list'), /muse .*\[guest: /);
   assert.match(run('key', 'scope', 'muse', '--hide', '仕事=people', '--write', ''), /hide: 仕事=people {2}write: nothing/);
   assert.match(run('key', 'scope', 'muse', '--clear'), /no scope/);
-  assert.throws(() => run('key', 'add', 'other', '--write', 'book'), /note, ask_secretary, prep, start, release, close だけ/);
+  assert.throws(() => run('key', 'add', 'other', '--write', 'book'), /note, ask_secretary, prep, start, release, close, create_task, add_check だけ/);
   assert.doesNotMatch(run('key', 'list'), /other/);
   // An agent's key is made as before, with no scope.
   assert.match(run('key', 'add', 'laptop'), /^key for laptop:\nwf_[^\n]+\nThis key will not be shown again\. Keep it in that device's settings\.\n$/);

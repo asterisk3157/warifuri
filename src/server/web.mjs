@@ -51,7 +51,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const ASSETS_DIR = path.join(HERE, '..', 'web');
 const PACKAGE = path.join(HERE, '..', '..', 'package.json');
 
-export const PAGES = ['calendar', 'tasks', 'server', 'secretary', 'knowledge', 'settings'];
+export const PAGES = ['calendar', 'tasks', 'checks', 'server', 'secretary', 'knowledge', 'settings'];
 export const LOGIN_MS = 15 * 60 * 1000;
 export const SESSION_MS = 30 * 24 * 60 * 60 * 1000;
 // The file in the data directory that keeps the Web screens' sessions across restarts.
@@ -522,6 +522,8 @@ export function createWeb({
       now: nowIso(), mode, place: publicUrl ? 'server' : 'local', label: serverLabel, url: origin(req), mcp_url: mcpUrl(req), machine: machineInfo(),
       // For the badge on 秘書: what the secretary said or asked that the person has not seen.
       secretary_unread: ledger.secretaryUnread(),
+      // For the badge on 確認: what an AI finished and the person has not looked at.
+      checks_open: ledger.checkCounts().open,
       // Whether カメラ is in the menu.
       cameras: cameras.length > 0,
     });
@@ -806,6 +808,40 @@ export function createWeb({
   const exact = (body, keys) => body && typeof body === 'object' && !Array.isArray(body) && Object.keys(body).every((k) => keys.includes(k));
 
   api.get('/secretary', (req, res) => res.json(secretaryOut()));
+
+  // 確認待ち: the open checks, oldest first, each with its task's state, and the last answers.
+  const CHECKS_DECIDED = 10;
+  const checkOut = (c) => {
+    const task = c.task_id ? ledger.get(c.task_id) : null;
+    return { ...c, task: task ? { id: task.id, title: task.title, state: task.state, unverified: Boolean(task.unverified) } : null };
+  };
+  const checksOut = () => {
+    const counts = ledger.checkCounts();
+    return {
+      now: nowIso(), open: ledger.listChecks().map(checkOut), decided: ledger.listChecks({ state: 'decided', limit: CHECKS_DECIDED }).map(checkOut),
+      by_repo: counts.by_repo,
+    };
+  };
+  const withColors = (out) => ({ ...out, colors: profileColors(home, [...new Set([...out.open, ...out.decided].map((c) => c.profile).filter(Boolean))]) });
+  api.get('/checks', (req, res) => res.json(withColors(checksOut())));
+  // The person's answer: { decision: ok | return, note? }.
+  api.post('/checks/:id', sameOrigin, smallJson, (req, res) => {
+    const b = req.body;
+    if (!exact(b, ['decision', 'note']) || !['ok', 'return'].includes(b.decision) || (b.note !== undefined && typeof b.note !== 'string')) {
+      res.status(400).json({ error: 'refused', problems: ['送る形は { "decision": "ok" か "return", "note": "…" } です'] });
+      return;
+    }
+    if (!ledger.getCheck(req.params.id)) {
+      res.status(404).json({ error: 'not found', problems: [`確認待ち ${req.params.id} はありません`] });
+      return;
+    }
+    try {
+      ledger.decideCheck(req.params.id, { decision: b.decision, note: b.note }, { actor: 'web', device: null });
+      res.json(withColors(checksOut()));
+    } catch (err) {
+      refused(res, err);
+    }
+  });
 
   // エージェントの欄: the agents' requests and the secretary's replies to them.
   api.get('/secretary/agent', (req, res) => {

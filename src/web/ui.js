@@ -51,6 +51,7 @@ export function s(tag, attrs = {}, ...children) {
 const ICONS = {
   calendar: [['g', { class: 'wf-cal' }, [['rect', { x: 4, y: 5, width: 16, height: 15, rx: 2 }], ['path', { d: 'M4 10h16M8 3v4M16 3v4' }]]]],
   tasks: [['circle', { cx: 12, cy: 12, r: 8 }], ['path', { class: 'wf-check', d: 'M8.5 12l2.5 2.5 4.5-5' }]],
+  checks: [['path', { d: 'M2.5 12s3.5-6.5 9.5-6.5 9.5 6.5 9.5 6.5-3.5 6.5-9.5 6.5S2.5 12 2.5 12z' }], ['circle', { cx: 12, cy: 12, r: 3 }]],
   server: [['g', {}, [
     ['rect', { class: 'wf-srv1', x: 3, y: 4, width: 18, height: 7, rx: 2 }],
     ['rect', { class: 'wf-srv2', x: 3, y: 13, width: 18, height: 7, rx: 2 }],
