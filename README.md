@@ -16,6 +16,8 @@ warifuri is a task manager shared by people and their AI agents (Claude Code, Co
 | Scheduling | Put tasks on the calendar around the events already there |
 | Web UI | See goals, tasks and schedule in a browser |
 | Secretary (v0.2) | An AI agent runs task management and scheduling on a timer |
+| Help from AIs outside | An AI in its own cloud takes tasks that need nothing on your machines and finishes them; work tasks stay out of its hands |
+| Checks | What AIs finished (closed tasks, pull requests, drafts) in one list, each with OK or send back |
 
 ## Install
 
