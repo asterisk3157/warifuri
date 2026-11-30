@@ -80,7 +80,7 @@ const GOAL_COLUMNS = [
 const TASK_COLUMNS = [
   'id', 'title', 'body', 'done_when', 'goal_id', 'state', 'mode', 'load', 'estimate_min', 'due', 'due_provisional',
   'place_id', 'waiting_on', 'waiting_for', 'result', 'reason', 'defer_until', 'next', 'delegated', 'review',
-  'created_at', 'updated_at', 'closed_at', 'only_at', 'priority', 'prep_wanted_at',
+  'created_at', 'updated_at', 'closed_at', 'only_at', 'priority', 'prep_wanted_at', 'cloud_ok',
 ];
 const HABIT_COLUMNS = ['id', 'title', 'rule', 'duration_min', 'goal_id', 'active', 'created_at', 'updated_at'];
 const PLACE_COLUMNS = ['id', 'name', 'profile', 'created_at', 'updated_at'];
@@ -94,10 +94,10 @@ const BOOKING_FIELDS = ['id', 'title', 'kind', 'task_id', 'habit_id', 'starts_at
 const GOAL_EDITABLE = ['title', 'outcome', 'due', 'due_provisional', 'mode', 'human_led', 'profile'];
 const TASK_EDITABLE = [
   'title', 'body', 'done_when', 'due', 'due_provisional', 'mode', 'load', 'goal_id', 'estimate_min', 'place_id',
-  'next', 'delegated', 'only_at', 'priority',
+  'next', 'delegated', 'only_at', 'priority', 'cloud_ok',
 ];
 const HABIT_EDITABLE = ['title', 'rule', 'duration_min', 'goal_id', 'active'];
-const FLAG_FIELDS = ['due_provisional', 'human_led', 'active', 'delegated'];
+const FLAG_FIELDS = ['due_provisional', 'human_led', 'active', 'delegated', 'cloud_ok'];
 const REPORT_COLUMNS = ['id', 'kind', 'title', 'body', 'device', 'created_at'];
 // How many reports one read returns: by default, and at most.
 export const REPORTS_DEFAULT = 10;
@@ -224,7 +224,7 @@ export function activityKind(entity, action, changes) {
   if (action === 'create') return 'created';
   if (action === 'reopen') return 'reopened';
   if (entity === 'task' && action === 'start') return 'started';
-  if (entity === 'task' && action === 'release') return 'released';
+  if (entity === 'task' && (action === 'release' || action === 'expire')) return 'released';
   if (entity === 'task' && action === 'prep') return 'prepped';
   if (action !== 'state' || !changes.state) return null;
   const { before, after } = changes.state;
@@ -390,7 +390,7 @@ export function openLedger(path, options = {}) {
   // A task's hold as callers see it, or null.
   function holdView(taskId) {
     const h = one(
-      'SELECT h.device, h.place_id, p.name AS place_name, h.since FROM holds h LEFT JOIN places p ON p.id = h.place_id WHERE h.task_id = ?',
+      'SELECT h.device, h.place_id, p.name AS place_name, h.since, h.expires_at FROM holds h LEFT JOIN places p ON p.id = h.place_id WHERE h.task_id = ?',
       taskId,
     );
     return h ? { ...h } : null;
@@ -398,7 +398,7 @@ export function openLedger(path, options = {}) {
 
   function allHolds() {
     return new Map(
-      all('SELECT h.task_id, h.device, h.place_id, p.name AS place_name, h.since FROM holds h LEFT JOIN places p ON p.id = h.place_id').map(
+      all('SELECT h.task_id, h.device, h.place_id, p.name AS place_name, h.since, h.expires_at FROM holds h LEFT JOIN places p ON p.id = h.place_id').map(
         ({ task_id, ...h }) => [task_id, h],
       ),
     );
@@ -448,7 +448,7 @@ export function openLedger(path, options = {}) {
       goal_id: input.goal_id ?? null, state: 'ready', mode: input.mode, load: input.load ?? null,
       estimate_min: input.estimate_min ?? null, due: input.due ?? null, due_provisional: input.due_provisional ?? 0,
       place_id: input.place_id ?? null, next: input.next ?? null, delegated: input.delegated ?? 0,
-      only_at: input.only_at ?? null, priority: input.priority ?? null,
+      only_at: input.only_at ?? null, priority: input.priority ?? null, cloud_ok: input.cloud_ok ?? 0,
       created_at: t, updated_at: t,
     };
     row = applyState(row, state, extra, t);
@@ -521,7 +521,7 @@ export function openLedger(path, options = {}) {
     const w = requireWriter(opts);
     const item = findItem(id);
     if (!item) throw new LedgerError([`${id} というゴールもタスクもありません`]);
-    const { next: nextStep, learned, ...fields } = extra ?? {};
+    const { next: nextStep, learned, artifacts, ...fields } = extra ?? {};
     const problems = [];
     if (!STATES.includes(state)) problems.push(`状態は ${STATES.join(', ')} のどれかです`);
     else problems.push(...checkStateExtra(state, fields));
@@ -533,13 +533,22 @@ export function openLedger(path, options = {}) {
       if (!CLOSED_STATES.includes(state)) problems.push(`分かったこと(learned)は、閉じるとき(${CLOSED_STATES.join(', ')})だけ渡せます`);
       else if (typeof learned !== 'string' || learned.trim() === '') problems.push('分かったこと(learned)は空でない文字列です');
     }
+    if (artifacts !== undefined) {
+      if (!CLOSED_STATES.includes(state)) problems.push(`成果の置き場所(artifacts)は、閉じるとき(${CLOSED_STATES.join(', ')})だけ渡せます`);
+      else if (!Array.isArray(artifacts) || !artifacts.every((a) => a && typeof a.url === 'string' && a.url.trim() !== '')) {
+        problems.push('成果の置き場所(artifacts)は { label, url } の一覧です');
+      }
+    }
     if (problems.length) throw new LedgerError(problems);
     const next = applyState(item.row, state, fields, nowIso());
     if (nextStep !== undefined) next.next = nextStep;
     problems.push(...validate(item.kind, next));
     if (problems.length) throw new LedgerError(problems);
     next.review = null; // the row now passes the rules
-    const noted = learned !== undefined ? { learned: { before: null, after: learned } } : {};
+    const noted = {
+      ...(learned !== undefined ? { learned: { before: null, after: learned } } : {}),
+      ...(artifacts !== undefined ? { artifacts: { before: null, after: artifacts.map((a) => ({ label: a.label ?? null, url: a.url.trim() })) } } : {}),
+    };
     const hold = item.kind === 'task' && RELEASING_STATES.includes(state) ? getHoldRow(id) : null;
     if (!hold) return writeItem(item, next, w, 'state', { changes: noted });
     return writeItem(item, next, w, 'state', {
@@ -628,8 +637,9 @@ export function openLedger(path, options = {}) {
   // 着手. The device starts working on the task in a place (placeId may be null: no
   // registered place). A device holds one task per place: holding another there is refused,
   // and the error's heldTaskId names the one it holds. A task held elsewhere moves here, with a
-  // 'move' record. A ready task becomes running.
-  function start(taskId, { device, placeId = null } = {}, opts) {
+  // 'move' record. A ready task becomes running. expiresAt (an ISO time) makes the hold end by
+  // itself then (expireHolds); a guest's hold always has one. Starting again renews it.
+  function start(taskId, { device, placeId = null, expiresAt = null } = {}, opts) {
     const w = requireWriter(opts);
     const task = getTaskRow(taskId);
     if (!task) throw new LedgerError([`${taskId} というタスクはありません`]);
@@ -640,6 +650,9 @@ export function openLedger(path, options = {}) {
     if (!dev) problems.push(`デバイス ${device} がありません。warifuri key add で登録します`);
     else if (dev.revoked_at !== null) problems.push(`デバイス ${device} のシークレットは取り消されています`);
     if (place !== null && !getPlaceRow(place)) problems.push(`作業フォルダ ${place} がありません`);
+    if (expiresAt !== null && !(isValidDateTime(expiresAt) && Date.parse(expiresAt) > now().getTime())) {
+      problems.push(`持つ期限(expires_at)は、これから先の日時です(${expiresAt})`);
+    }
     if (problems.length) throw new LedgerError(problems);
 
     const here = one("SELECT task_id FROM holds WHERE device = ? AND ifnull(place_id, '') = ?", device, place ?? '');
@@ -650,7 +663,15 @@ export function openLedger(path, options = {}) {
       );
     }
     const before = getHoldRow(taskId);
-    if (before && before.device === device && before.place_id === place) return taskView(task);
+    if (before && before.device === device && before.place_id === place) {
+      if (expiresAt === null || before.expires_at === expiresAt) return taskView(task);
+      // The same holder starting again renews the hold's end.
+      return transaction(() => {
+        db.prepare('UPDATE holds SET expires_at = ? WHERE task_id = ?').run(expiresAt, taskId);
+        record(w, 'task', taskId, 'renew', { expires_at: { before: before.expires_at, after: expiresAt } });
+        return taskView(getTaskRow(taskId));
+      });
+    }
 
     const t = nowIso();
     const next = task.state === 'ready' ? applyState(task, 'running', {}, t) : null;
@@ -663,12 +684,12 @@ export function openLedger(path, options = {}) {
     return transaction(() => {
       const changes = next ? diff(task, next, TASK_COLUMNS) : {};
       if (before) {
-        db.prepare('UPDATE holds SET device = ?, place_id = ?, since = ? WHERE task_id = ?').run(device, place, t, taskId);
+        db.prepare('UPDATE holds SET device = ?, place_id = ?, since = ?, expires_at = ? WHERE task_id = ?').run(device, place, t, expiresAt, taskId);
         changes.from = holdChange(before);
-        changes.to = { device, place_id: place };
+        changes.to = { device, place_id: place, ...(expiresAt ? { expires_at: expiresAt } : {}) };
       } else {
-        db.prepare('INSERT INTO holds (task_id, device, place_id, since) VALUES (?, ?, ?, ?)').run(taskId, device, place, t);
-        changes.hold = { before: null, after: { device, place_id: place } };
+        db.prepare('INSERT INTO holds (task_id, device, place_id, since, expires_at) VALUES (?, ?, ?, ?, ?)').run(taskId, device, place, t, expiresAt);
+        changes.hold = { before: null, after: { device, place_id: place, ...(expiresAt ? { expires_at: expiresAt } : {}) } };
       }
       if (next) updateRow('tasks', TASK_COLUMNS, next);
       record(w, 'task', taskId, before ? 'move' : 'start', changes);
@@ -701,6 +722,42 @@ export function openLedger(path, options = {}) {
   function held({ device, placeId = null } = {}) {
     const h = one("SELECT task_id FROM holds WHERE device = ? AND ifnull(place_id, '') = ?", device ?? '', placeId ?? '');
     return h ? taskView(getTaskRow(h.task_id)) : null;
+  }
+
+  // 取ってよい仕事: the tasks an AI may take and finish in its own cloud. Marked cloud_ok, mode
+  // ai_worker, ready, held by nobody, every task before it closed (actionable). profiles: only
+  // those of these profiles (a task with no profile is left out), or null for any. Not scored:
+  // in the order the person gave (priority), then by due date, then oldest first.
+  function workable({ profiles = null } = {}) {
+    const holds = allHolds();
+    return all(`${TASK_SELECT} WHERE t.cloud_ok = 1 AND t.mode = 'ai_worker' AND t.state = 'ready'`)
+      .filter((r) => !holds.has(r.id) && openBefore(r.id).length === 0)
+      .filter((r) => profiles === null || (r.profile !== null && profiles.includes(r.profile)))
+      .sort((a, b) =>
+        (a.priority ?? Infinity) - (b.priority ?? Infinity) ||
+        String(a.due ?? '9999').localeCompare(String(b.due ?? '9999')) ||
+        a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id))
+      .map((r) => ({ ...taskView(r, holds), actionable: true }));
+  }
+
+  // Lets go of every hold whose end has passed, as release does (a running task goes back to
+  // ready), with an 'expire' record written as the server. Returns the ids let go.
+  function expireHolds() {
+    const due = all('SELECT task_id FROM holds WHERE expires_at IS NOT NULL AND expires_at <= ? ORDER BY expires_at', nowIso());
+    if (!due.length) return [];
+    const w = { actor: 'warifuri', device: null };
+    return transaction(() => due.map(({ task_id: taskId }) => {
+      const task = getTaskRow(taskId);
+      const hold = getHoldRow(taskId);
+      const next = task.state === 'running' ? applyState(task, 'ready', {}, nowIso()) : { ...task };
+      next.updated_at = nowIso();
+      const changes = { ...diff(task, next, TASK_COLUMNS), hold: { before: { ...holdChange(hold), expires_at: hold.expires_at }, after: null } };
+      delete changes.updated_at;
+      db.prepare('DELETE FROM holds WHERE task_id = ?').run(taskId);
+      updateRow('tasks', TASK_COLUMNS, next);
+      record(w, 'task', taskId, 'expire', changes);
+      return taskId;
+    }));
   }
 
   function createHabit(fields, opts) {
@@ -1358,7 +1415,7 @@ export function openLedger(path, options = {}) {
   // (made, 下調べ and their ratings, which are shown on their own).
   const FIELD_WORDS = {
     title: '題', body: '説明', done_when: '完了の条件', due: '期限', due_provisional: '期限の仮', mode: 'やる人', load: '重さ',
-    goal_id: 'ゴール', estimate_min: '見積もり', place_id: '作業フォルダ', delegated: '任せる印', only_at: '場所', priority: '優先順',
+    goal_id: 'ゴール', estimate_min: '見積もり', place_id: '作業フォルダ', delegated: '任せる印', only_at: '場所', priority: '優先順', cloud_ok: 'クラウドでできる印',
   };
   function recordLine(r) {
     const c = r.changes ?? {};
@@ -2202,7 +2259,7 @@ export function openLedger(path, options = {}) {
     return out;
   }
   // The profile names a scope names: those it shows and those it hides things of.
-  const scopeNames = (scope) => [...(scope?.profiles ?? []), ...Object.keys(scope?.hide ?? {})].map((p) => p.normalize('NFC'));
+  const scopeNames = (scope) => [...(scope?.profiles ?? []), ...Object.keys(scope?.hide ?? {}), ...(scope?.write_profiles ?? [])].map((p) => p.normalize('NFC'));
   const weekSlotsOf = () => {
     const raw = getSettings('week').slots;
     try {
@@ -2244,6 +2301,7 @@ export function openLedger(path, options = {}) {
           ...scope,
           profiles: scope.profiles === null ? null : [...new Set(scope.profiles.map(rename))],
           hide: Object.fromEntries(Object.entries(scope.hide ?? {}).map(([k, v]) => [rename(k), v])),
+          write_profiles: Array.isArray(scope.write_profiles) ? [...new Set(scope.write_profiles.map(rename))] : null,
         };
         db.prepare('UPDATE devices SET scope = ? WHERE name = ?').run(JSON.stringify(next), r.name);
         record(w, 'device', r.name, 'scope', { scope: { before: scope, after: next } });
@@ -2767,6 +2825,8 @@ export function openLedger(path, options = {}) {
     start,
     release,
     held,
+    expireHolds,
+    workable,
     createHabit,
     updateHabit,
     stopHabit,

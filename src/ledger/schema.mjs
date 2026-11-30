@@ -2,7 +2,7 @@
 // The meta table holds schema_version, so later versions can migrate an existing file.
 // Add a new entry to MIGRATIONS for each change; never edit an entry that has shipped.
 
-export const SCHEMA_VERSION = 21;
+export const SCHEMA_VERSION = 22;
 
 const ENUM_STATE = "('ready','running','waiting','deferred','done','discarded')";
 const ENUM_MODE = "('ai_worker','human_with_ai','human')";
@@ -853,6 +853,13 @@ export const MIGRATIONS = [
   ALTER TABLE preps ADD COLUMN rating_note TEXT;
   ALTER TABLE preps ADD COLUMN rated_by TEXT;
   ALTER TABLE preps ADD COLUMN rated_at TEXT;
+  `,
+  // 21 → 22: 外の AI が持つタスク. tasks.cloud_ok: 1 when the task can be done in an AI's own
+  // cloud, with nothing on the person's devices (クラウドでできる; 0 by default). holds.expires_at:
+  // when a hold ends by itself (a guest's hold, which has no place); NULL: it does not.
+  `
+  ALTER TABLE tasks ADD COLUMN cloud_ok INTEGER NOT NULL DEFAULT 0 CHECK (cloud_ok IN (0, 1));
+  ALTER TABLE holds ADD COLUMN expires_at TEXT;
   `,
 ];
 

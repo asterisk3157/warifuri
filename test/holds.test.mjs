@@ -43,7 +43,7 @@ test('start holds a task and makes a ready task running', (t) => {
   const a = task('A');
   const held = L.start(a.id, { device: 'laptop', placeId: repo.id }, ACTOR);
   assert.equal(held.state, 'running');
-  assert.deepEqual(held.hold, { device: 'laptop', place_id: repo.id, place_name: 'repo', since: held.hold.since });
+  assert.deepEqual(held.hold, { device: 'laptop', place_id: repo.id, place_name: 'repo', since: held.hold.since, expires_at: null });
   assert.equal(L.held({ device: 'laptop', placeId: repo.id }).id, a.id);
   assert.equal(L.held({ device: 'desk', placeId: repo.id }), null);
   const rec = L.records(a.id).at(-1);
