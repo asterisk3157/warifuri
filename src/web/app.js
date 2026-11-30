@@ -5,16 +5,17 @@
 import { h, icon, machinePicture, soonBadge, hhmm2, ago } from './ui.js';
 import calendar from './pages/calendar.js';
 import tasks from './pages/tasks.js';
+import checks from './pages/checks.js';
 import server from './pages/server.js';
 import secretary from './pages/secretary.js';
 import settings from './pages/settings.js';
 import knowledge from './pages/knowledge.js';
 import camera from './pages/camera.js';
 
-const PAGES = { calendar, tasks, server, secretary, knowledge, camera, settings };
+const PAGES = { calendar, tasks, checks, server, secretary, knowledge, camera, settings };
 const NAME = location.pathname.split('/')[1] || 'calendar';
 const page = PAGES[NAME] ?? calendar;
-const TITLES = { calendar: 'カレンダー', tasks: 'タスク', server: 'サーバー', secretary: '秘書', knowledge: 'ナレッジ', camera: 'カメラ', settings: '設定' };
+const TITLES = { calendar: 'カレンダー', tasks: 'タスク', checks: '確認待ち', server: 'サーバー', secretary: '秘書', knowledge: 'ナレッジ', camera: 'カメラ', settings: '設定' };
 const REFRESH_MS = 30_000;
 
 const nav = document.getElementById('wf-nav');
@@ -76,9 +77,9 @@ function card() {
     h('span', { class: 'wf-card-row wf-card-label' }, h('span', { class: 'wf-led-dot', 'aria-hidden': 'true' }), label));
 }
 
-function navItem(key, label, iconName, badge = 0) {
+function navItem(key, label, iconName, badge = 0, badgeWhat = '新しい知らせ') {
   return h('a', { class: 'wf-nav-item', href: `/${key}`, aria: { current: NAME === key ? 'page' : undefined } }, icon(iconName), h('span', { text: label }),
-    badge ? h('span', { class: 'wf-nav-badge', 'aria-label': `新しい知らせ ${badge}件`, text: badge > 99 ? '99+' : String(badge) }) : null);
+    badge ? h('span', { class: 'wf-nav-badge', 'aria-label': `${badgeWhat} ${badge}件`, text: badge > 99 ? '99+' : String(badge) }) : null);
 }
 
 function soonItem(label, iconName) {
@@ -97,6 +98,7 @@ function renderNav() {
     h('div', { class: 'wf-nav-gap' }),
     navItem('calendar', 'カレンダー', 'calendar'),
     navItem('tasks', 'タスク', 'tasks'),
+    navItem('checks', '確認', 'checks', NAME === 'checks' ? 0 : state.about?.checks_open ?? 0, '確認待ち'),
     navItem('server', 'サーバー', 'server'),
     navItem('secretary', '秘書', 'secretary', NAME === 'secretary' ? 0 : state.about?.secretary_unread ?? 0),
     navItem('knowledge', 'ナレッジ', 'knowledge'),

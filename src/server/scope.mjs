@@ -12,7 +12,7 @@
 
 import { seesProfile, hides, writesProfile } from '../ledger/scope.mjs';
 
-export const GUEST_READ_TOOLS = ['board', 'get', 'search', 'flow', 'schedule', 'free_time', 'timetable', 'people', 'context', 'prep_candidates', 'workable'];
+export const GUEST_READ_TOOLS = ['board', 'get', 'search', 'flow', 'schedule', 'free_time', 'timetable', 'people', 'context', 'prep_candidates', 'workable', 'checks'];
 
 // Whether the scope may write 下調べ to (and be offered) a task of this profile. With
 // write_profiles set, as writesProfile says; otherwise a profile it sees, with the details not
@@ -86,7 +86,38 @@ function needProfile(scope, { place, profile }, tool, what) {
   return null;
 }
 
+// Why the scope may not write to this profile (a goal's or a check's), or null when it may.
+function profileRefusal(scope, profile, verb) {
+  if (!Array.isArray(scope.write_profiles)) return errorResult(`この鍵では${verb}。書いてよいプロフィール(write_profiles)が決まっていません`);
+  if (!profile) return errorResult(`プロフィールが分からないので、この鍵では${verb}`);
+  if (!writesProfile(scope, profile)) return errorResult(`プロフィール ${profile} には、この鍵では${verb}`);
+  return null;
+}
+
 const GUARDS = {
+  checks: {
+    after: (ledger, scope, out) => {
+      const checks = out.checks
+        .filter((c) => seesProfile(scope, c.profile ?? null))
+        .map((c) => (hides(scope, c.profile ?? null, 'details') ? { ...pick(c, ['id', 'kind', 'title', 'task_id', 'profile', 'state', 'created_at', 'decided_at']), details_hidden: true } : c));
+      return { ...out, checks };
+    },
+  },
+  create_task: {
+    before: (ledger, scope, args) => {
+      if (args.place_id !== undefined) return errorResult('この鍵では place_id を使えません。ゴール(goal_id)の下に作ります');
+      if (args.goal_id === undefined) return errorResult('この鍵では、タスクをゴール(goal_id)の下に作ります。プロフィールが分からないタスクは作れません');
+      const goal = ledger.get(args.goal_id);
+      if (goal?.kind !== 'goal' || !seesProfile(scope, goal.profile ?? null)) return errorResult(`${args.goal_id} というゴールはありません`);
+      return profileRefusal(scope, goal.profile, 'タスクを作れません');
+    },
+  },
+  add_check: {
+    before: (ledger, scope, args) => {
+      if (args.task_id !== undefined) return writeRefusal(ledger, scope, args.task_id, '確認待ちに足せません');
+      return profileRefusal(scope, args.profile, '確認待ちに足せません');
+    },
+  },
   workable: {
     after: (ledger, scope, out) => {
       if (!Array.isArray(scope.write_profiles)) {

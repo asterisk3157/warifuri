@@ -24,7 +24,7 @@ import {
   STATES, MODES, LOADS, ONLY_AT, BOOKING_KINDS, AUTONOMY_KINDS, AUTONOMY_LEVELS, AUTONOMY_OUTCOMES, REPORT_KINDS, REPORT_BODY_MAX, isValidId,
   ASK_QUESTIONS_MAX, ASK_HEADER_MAX, ASK_OPTIONS_MIN, ASK_OPTIONS_MAX, REPLY_OPTIONS_MAX, REPLY_OPTION_MAX, THREAD_OPTION, REPLY_CALENDAR_DAYS, REPLY_CALENDAR_MARKS,
 } from '../ledger/rules.mjs';
-import { LedgerError, REPORTS_DEFAULT, REPORTS_MAX, MESSAGES_DEFAULT, MESSAGES_MAX, ACTIVITY_MAX_DAYS, ACTIVITY_ITEMS_MAX, PREP_DAILY, PREP_RATINGS } from '../ledger/ledger.mjs';
+import { LedgerError, CHECK_KINDS, REPORTS_DEFAULT, REPORTS_MAX, MESSAGES_DEFAULT, MESSAGES_MAX, ACTIVITY_MAX_DAYS, ACTIVITY_ITEMS_MAX, PREP_DAILY, PREP_RATINGS } from '../ledger/ledger.mjs';
 import { comparablePath } from '../ledger/paths.mjs';
 import { createOAuth } from './oauth.mjs';
 import { scopedRegistrar, prepAllowed } from './scope.mjs';
@@ -96,6 +96,12 @@ const BOOKING_TOOLS = new Set(['book', 'unbook']);
 // the 100 seconds after which a tunnel in front of the server (such as Cloudflare's) cuts a
 // request that has not answered.
 const ASK_SECRETARY_WAIT_MAX = 90;
+
+// How many open checks of one repository there may be before new work alongside them in that
+// repository waits (確認待ちが溜まったら、同じリポジトリで並行作業を始めない).
+export const CHECKS_PARALLEL_MAX = 3;
+// The kinds anyone may add with add_check; closed and outside are written by warifuri itself.
+const ADDABLE_CHECKS = CHECK_KINDS.filter((k) => !['closed', 'outside'].includes(k));
 
 // How long a guest holds a task when start does not say (hours), and the longest it may ask.
 export const GUEST_HOLD_HOURS = 4;
@@ -171,6 +177,31 @@ function buildServer(ledger, device, knowledge, thread = null, secretaryDevice =
         }),
         ...(secretaryDevice === undefined ? {} : { secretary: secretaryDevice && (chat ? chat.on : true) ? 'on' : 'off' }),
       }),
+  );
+
+  tools.registerTool(
+    'checks',
+    {
+      description:
+        '確認待ち: what an AI finished and the person has yet to look at (a task an AI outside closed, a pull request, a ' +
+        'change put on a server, a mail draft, a task made from text that came from outside). Open ones by default, oldest ' +
+        'first; state: decided for the ones answered (newest first). by_repo counts the open ones per GitHub repository: at ' +
+        `${CHECKS_PARALLEL_MAX} or more, do not start new work alongside in that repository. The one AI that talks with the ` +
+        'person tells them of these once a day, together, not one by one.',
+      inputSchema: { state: z.enum(['open', 'decided']).optional() },
+      annotations: readOnly,
+    },
+    async ({ state }) => {
+      const counts = ledger.checkCounts();
+      const full = Object.entries(counts.by_repo).filter(([, n]) => n >= CHECKS_PARALLEL_MAX).map(([r]) => r);
+      return result({
+        open: counts.open,
+        by_repo: counts.by_repo,
+        parallel_max: CHECKS_PARALLEL_MAX,
+        ...(full.length ? { notice: `確認待ちが ${CHECKS_PARALLEL_MAX} 件以上あるリポジトリでは、新しい並行作業を始めません: ${full.join(', ')}` } : {}),
+        checks: ledger.listChecks({ state: state === 'decided' ? 'decided' : 'open' }),
+      });
+    },
   );
 
   tools.registerTool(
@@ -569,7 +600,9 @@ function registerWriteTools(server, ledger, device, { write, writer, knowledge, 
       'and its tasks, create them in the order they will be done, each with after set to the one before. ' +
       'only_at: "home" when it can be done only at home (it needs the home network, such as a company VPN); left out, ' +
       'anywhere. priority: the order the person gave among their tasks (1 first), only from their word. ' +
-      'cloud_ok: true when an AI outside can finish it in its own cloud, with nothing on the person\'s devices (workable lists those).',
+      'cloud_ok: true when an AI outside can finish it in its own cloud, with nothing on the person\'s devices (workable lists those). ' +
+      'unverified: true when it was made from text that came from outside, such as a mail or a page (外から・未確認): nobody ' +
+      'starts it until the person says OK in 確認待ち (checks). A task an AI outside makes is always marked so.',
     {
       title: z.string(),
       body: z.string().optional(),
@@ -585,6 +618,7 @@ function registerWriteTools(server, ledger, device, { write, writer, knowledge, 
       only_at: z.enum(ONLY_AT).optional(),
       priority: z.number().int().optional(),
       cloud_ok: z.boolean().optional(),
+      unverified: z.boolean().optional(),
       after: z.array(z.string().min(1)).optional(),
     },
     async (args) => {
@@ -598,7 +632,8 @@ function registerWriteTools(server, ledger, device, { write, writer, knowledge, 
           ]);
         }
       }
-      return result(ledger.createTask(given(args), writer));
+      // 原則19: what an AI outside makes comes from outside until the person has seen it.
+      return result(ledger.createTask({ ...given(args), ...(device.scope ? { unverified: true } : {}) }, writer));
     },
   );
 
@@ -781,6 +816,11 @@ function registerWriteTools(server, ledger, device, { write, writer, knowledge, 
       }
       const closed = ledger.setState(id, state, { ...given(extra), ...(artifacts?.length ? { artifacts } : {}) }, writer);
       const out = { ...closed };
+      // What an AI outside closed waits for the person's look (確認待ち).
+      if (device.scope && closed.title !== undefined && ledger.get(id)?.kind === 'task') {
+        const words = state === 'done' ? `終えた: ${extra.result ?? ''}` : `やめた: ${extra.reason ?? ''}`;
+        out.check = ledger.addCheck({ kind: 'closed', title: closed.title, body: words.trim(), url: artifacts?.[0]?.url, task_id: id }, writer).id;
+      }
       // A 下調べ that was there but is not rated: ask for one, without stopping the close.
       const unrated = ledger.preps(id).filter((p) => p.rating === null);
       if (unrated.length) {
@@ -1214,6 +1254,32 @@ function registerWriteTools(server, ledger, device, { write, writer, knowledge, 
       return result({ profile: name, folder });
     },
     { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
+  );
+
+  tool(
+    'add_check',
+    'Put something you finished in 確認待ち, for the person to look at: a pull request (kind pr), a change put on a ' +
+      'server (deploy), a draft such as a mail not sent (draft), or other. title: what it is, in one line. url: where to ' +
+      'look. body: what to check, in 1–3 lines. task_id: the task it came from. A task of yours is closed when its own ' +
+      'work is done (such as a pull request with its tests passing); the person\'s look is this one line, not the task.',
+    {
+      kind: z.enum(ADDABLE_CHECKS),
+      title: z.string(),
+      url: z.string().optional(),
+      body: z.string().optional(),
+      task_id: z.string().min(1).optional(),
+      profile: z.string().optional(),
+    },
+    async (args) => result(ledger.addCheck(given(args), writer)),
+  );
+
+  tool(
+    'decide_check',
+    'Answer a check of 確認待ち, only on the person\'s own word: ok, or return (戻す) with note saying why. Returning ' +
+      'reopens a closed task (the note becomes its next step) and discards a task that came from outside; ok on a task ' +
+      'from outside lets it be started.',
+    { id: z.string().min(1), decision: z.enum(['ok', 'return']), note: z.string().optional() },
+    async ({ id, decision, note }) => result(ledger.decideCheck(id, { decision, note }, writer)),
   );
 
   tool(

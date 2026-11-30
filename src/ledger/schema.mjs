@@ -2,7 +2,7 @@
 // The meta table holds schema_version, so later versions can migrate an existing file.
 // Add a new entry to MIGRATIONS for each change; never edit an entry that has shipped.
 
-export const SCHEMA_VERSION = 22;
+export const SCHEMA_VERSION = 23;
 
 const ENUM_STATE = "('ready','running','waiting','deferred','done','discarded')";
 const ENUM_MODE = "('ai_worker','human_with_ai','human')";
@@ -860,6 +860,53 @@ export const MIGRATIONS = [
   `
   ALTER TABLE tasks ADD COLUMN cloud_ok INTEGER NOT NULL DEFAULT 0 CHECK (cloud_ok IN (0, 1));
   ALTER TABLE holds ADD COLUMN expires_at TEXT;
+  `,
+  // 22 → 23: 確認待ち (checks). What an AI finished and the person has yet to look at: a task an
+  // AI outside closed, a pull request, a change put on a server, a draft of a mail, a task made
+  // from something that came from outside. The person says OK or sends it back (戻す).
+  // tasks.unverified: 1 while a task made from text that came from outside (a mail, a page) has
+  // not been seen by the person (外から・未確認, 原則19); nobody starts it until then.
+  // Records may also name 'check' (the table is rebuilt as in version 3).
+  `
+  ALTER TABLE tasks ADD COLUMN unverified INTEGER NOT NULL DEFAULT 0 CHECK (unverified IN (0, 1));
+  CREATE TABLE checks (
+    id          TEXT PRIMARY KEY,
+    kind        TEXT NOT NULL CHECK (kind IN ('closed','pr','deploy','draft','outside','other')),
+    title       TEXT NOT NULL CHECK (length(title) > 0),
+    body        TEXT,
+    url         TEXT,
+    task_id     TEXT REFERENCES tasks(id),
+    profile     TEXT,
+    device      TEXT,
+    actor       TEXT NOT NULL,
+    state       TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open','ok','returned')),
+    note        TEXT,
+    decided_at  TEXT,
+    decided_by  TEXT,
+    created_at  TEXT NOT NULL
+  );
+  CREATE INDEX checks_state ON checks(state, created_at);
+  CREATE INDEX checks_task ON checks(task_id);
+
+  ALTER TABLE records RENAME TO records_v22;
+  CREATE TABLE records (
+    id        INTEGER PRIMARY KEY AUTOINCREMENT,
+    at        TEXT NOT NULL,
+    actor     TEXT NOT NULL CHECK (length(actor) > 0),
+    device    TEXT,
+    entity    TEXT NOT NULL CHECK (entity IN ('goal','task','habit','place','block','autonomy','import','device','oauth','knowledge','booking','settings','report','thread','message','attachment','person','check')),
+    entity_id TEXT NOT NULL,
+    action    TEXT NOT NULL,
+    changes   TEXT NOT NULL
+  );
+  INSERT INTO records (id, at, actor, device, entity, entity_id, action, changes)
+    SELECT id, at, actor, device, entity, entity_id, action, changes FROM records_v22;
+  DROP TABLE records_v22;
+  CREATE INDEX IF NOT EXISTS records_entity ON records(entity_id);
+  CREATE TRIGGER IF NOT EXISTS records_no_update BEFORE UPDATE ON records
+    BEGIN SELECT RAISE(ABORT, 'records are append-only'); END;
+  CREATE TRIGGER IF NOT EXISTS records_no_delete BEFORE DELETE ON records
+    BEGIN SELECT RAISE(ABORT, 'records are append-only'); END;
   `,
 ];
 

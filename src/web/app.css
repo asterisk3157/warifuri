@@ -1113,3 +1113,19 @@ button.wf-allday-ev { border: none; font: inherit; font-size: 13px; font-weight:
   .wf-sec-tabs { padding: 8px 16px 0; }
   .wf-rl-row { flex-direction: column; align-items: stretch; }
 }
+
+/* 確認待ち */
+.wf-ck-list { list-style: none; margin: 0; padding: 0; }
+.wf-ck-row { display: flex; align-items: flex-start; gap: 16px; padding: 14px 20px; border-top: 1px solid var(--hair); }
+.wf-ck-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.wf-ck-meta { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--sub); flex-wrap: wrap; }
+.wf-ck-title { font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
+.wf-ck-body { margin: 0; font-size: 14px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+.wf-ck-link { font-size: 13px; color: var(--accent, inherit); overflow-wrap: anywhere; }
+.wf-ck-acts { display: flex; gap: 8px; flex-shrink: 0; align-items: center; }
+.wf-ck-back { display: flex; flex-direction: column; gap: 8px; margin-top: 6px; }
+.wf-ck-back textarea { font: inherit; font-size: 14px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--ink); resize: vertical; }
+.wf-ck-hint { margin: 0; font-size: 13px; color: var(--sub); }
+.wf-ck-done .wf-ck-title { font-weight: 500; color: var(--sub); }
+.wf-ck-state { flex-shrink: 0; font-size: 13px; font-weight: 600; color: var(--sub); }
+.wf-ck-returned { color: var(--red); }

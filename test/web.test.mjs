@@ -792,3 +792,28 @@ test('tasks endpoint: 記録の要点 carries the line that came with a release,
   const read = tasks.goals.find((g) => g.id === ids.goal).tasks.find((x) => x.id === ids.a);
   assert.deepEqual(read.log.slice(0, 3).map((l) => [l.kind, l.note]), [['done', '読み終えた'], ['waiting', '図の確認'], ['released', '2章から']]);
 });
+
+test('確認待ち: the open checks with their tasks, OK and 戻す, and the count on the menu', async (t) => {
+  const { base, ledger, ids } = await start(t);
+  ledger.setState(ids.b, 'done', { result: 'wrote it' }, { actor: 'device-key', device: 'desk' });
+  const closed = ledger.addCheck({ kind: 'closed', title: 'Write', task_id: ids.b, url: 'https://example.com/draft' }, { actor: 'device-key', device: 'desk' });
+  const pr = ledger.addCheck({ kind: 'pr', title: '<b>PR</b>', url: 'https://github.com/example/repo/pull/1' }, { actor: 'device-key', device: 'laptop' });
+  assert.equal((await (await get(base, '/web/api/about')).json()).checks_open, 2);
+  const list = await (await get(base, '/web/api/checks')).json();
+  assert.deepEqual(list.open.map((c) => c.id), [closed.id, pr.id]);
+  assert.deepEqual(list.open[0].task, { id: ids.b, title: 'Write', state: 'done', unverified: false });
+  assert.equal(list.open[0].profile, 'research');
+  assert.deepEqual(list.by_repo, { 'example/repo': 1 });
+  assert.equal((await get(base, '/checks')).status, 200);
+
+  const post = (id, body) => fetch(`${base}/web/api/checks/${id}`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: base }, body: JSON.stringify(body) });
+  assert.equal((await post(pr.id, { decision: 'maybe' })).status, 400);
+  assert.equal((await post('k_20261130000000_aaaaaa', { decision: 'ok' })).status, 404);
+  const back = await (await post(closed.id, { decision: 'return', note: 'add a summary' })).json();
+  assert.equal(ledger.get(ids.b).state, 'ready');
+  assert.equal(ledger.get(ids.b).next, '戻された: add a summary');
+  assert.deepEqual(back.decided.map((c) => [c.id, c.state, c.decided_by]), [[closed.id, 'returned', 'web']]);
+  assert.equal((await post(pr.id, { decision: 'ok' })).status, 200);
+  assert.equal((await post(pr.id, { decision: 'ok' })).status, 400);
+  assert.equal((await (await get(base, '/web/api/about')).json()).checks_open, 0);
+});
