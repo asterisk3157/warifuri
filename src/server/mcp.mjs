@@ -37,6 +37,7 @@ import { freeTimeFor, bookingPlaceProblems, FREE_TIME_MAX_DAYS } from '../ledger
 import { timetableFor, TIMETABLE_MAX_DAYS } from '../ledger/timetable.mjs';
 import {
   readContext, writeNote, noteRecordChanges, secretaryConfigured, finishPeopleImport, readProfileDefaults, writeProfileDefaults, profileFolders, PROFILE_FIELDS, RECORD_TEXT_CHARS,
+  profileContents, renameProfileFolder, retireProfileFolder,
 } from '../knowledge/profiles.mjs';
 import { briefFor } from '../knowledge/brief.mjs';
 import { listEntries, sortInbox, splitKnowledge, markStale, SPLIT_LINES } from '../knowledge/tidy.mjs';
@@ -1102,6 +1103,67 @@ function registerWriteTools(server, ledger, device, { write, writer, knowledge, 
       ledger.recordKnowledge(p, 'defaults', Object.fromEntries(Object.keys(input).map((k) => [k, { before: before[k], after: input[k] }])), writer);
       return result(profileView(p));
     },
+  );
+
+  // 原則8: the profiles are the person's to name and to remove.
+  const PROFILE_BY_PERSON = 'プロフィールの名前を変える・消すのは本人が決めます。本人がこの会話でそう決めたときだけ by_person: true を付けます。そうでなければ、本人に提案して了承を得ます';
+
+  tool(
+    'rename_profile',
+    'Rename a profile, only on the person\'s word (by_person: true): its folder of knowledge, and in the ledger every goal, ' +
+      'place, person\'s membership, item and memo of it, the guest devices\' scopes and the week\'s slots that name it. The ' +
+      'tasks follow their goal or place. to must be a name not in use: two profiles are not merged. Records written ' +
+      'before keep the old name. Returns { profile, folder, moved }.',
+    { profile: z.string().min(1), to: z.string().min(1), by_person: z.boolean().optional() },
+    async ({ profile, to, by_person: byPerson }) => {
+      const home = knowledgeHome(knowledge);
+      if (byPerson !== true) return refusal([PROFILE_BY_PERSON]);
+      const from = profile.normalize('NFC');
+      const next = to.trim().normalize('NFC');
+      const usage = ledger.profileUsage(from);
+      const hasFolder = profileFolders(home).includes(from);
+      if (usage.empty && !hasFolder) return refusal([`プロフィール「${from}」はありません`]);
+      if (profileFolders(home).includes(next) || !ledger.profileUsage(next).empty) {
+        return refusal([`プロフィール「${next}」は、もうあります。2つをまとめることはできません。中身を移してから、空になった方を delete_profile で消します`]);
+      }
+      const moved = renameProfileFolder(home, from, next);
+      try {
+        const out = ledger.renameProfile(from, next, writer);
+        return result({ profile: next, before: from, folder: moved, moved: out.moved });
+      } catch (err) {
+        if (moved) renameProfileFolder(home, next, from);
+        throw err;
+      }
+    },
+  );
+
+  tool(
+    'delete_profile',
+    'Delete an empty profile, only on the person\'s word (by_person: true). It must have nothing left: no goals, places, ' +
+      'people, items or memos of it, no guest device or week slot naming it, and no files in its folder other than ' +
+      'profile.yaml and empty knowledge.md or inbox.md. Otherwise it is refused with what is left, so nothing is lost: ' +
+      'move or close those first (update a goal\'s profile, place for a place, sort_inbox for the inbox). The folder is ' +
+      'moved to profiles/.deleted, not removed. Returns { profile, folder }.',
+    { profile: z.string().min(1), by_person: z.boolean().optional() },
+    async ({ profile, by_person: byPerson }) => {
+      const home = knowledgeHome(knowledge);
+      if (byPerson !== true) return refusal([PROFILE_BY_PERSON]);
+      const name = profile.normalize('NFC');
+      const usage = ledger.profileUsage(name);
+      const hasFolder = profileFolders(home).includes(name);
+      if (usage.empty && !hasFolder) return refusal([`プロフィール「${name}」はありません`]);
+      const left = [];
+      const counts = [['goals', 'ゴール'], ['places', '作業フォルダ'], ['people', '人'], ['items', '人の項目'], ['memos', '人のメモ'], ['week_slots', '週の型の枠']];
+      for (const [k, label] of counts) if (usage[k]) left.push(`${label}が ${usage[k]} 件あります`);
+      if (usage.devices.length) left.push(`外の AI の範囲に入っています(${usage.devices.join('、')})`);
+      const files = profileContents(home, name);
+      if (files.length) left.push(`フォルダにファイルがあります: ${files.slice(0, 20).join('、')}${files.length > 20 ? ` ほか ${files.length - 20} 件` : ''}`);
+      if (left.length) return refusal([`プロフィール「${name}」には、まだ中身があるので消しません。先に移すか閉じます`, ...left]);
+      const folder = retireProfileFolder(home, name);
+      ledger.recordKnowledge(name, 'delete', { folder }, writer);
+      return result({ profile: name, folder });
+    },
+    { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
   );
 
   tool(

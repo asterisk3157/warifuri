@@ -329,3 +329,61 @@ export function profileFolders(home) {
   }
   return names.sort();
 }
+
+// Where a deleted profile's folder goes: <home>/profiles/.deleted/<folder>.<time>. It is
+// moved, not removed, so a mistake can be undone by moving it back; profileFolders skips it.
+export const DELETED_DIR = '.deleted';
+// Files that may stay in a profile counted as empty: profile.yaml (its defaults) and the
+// files of knowledge with nothing but blank lines in them.
+const BLANK_OK = new Set(['knowledge.md', 'inbox.md', PEOPLE_MD, PEOPLE_IMPORTED]);
+
+// What is left in a profile's folder, as paths relative to it (sorted; hidden files are
+// counted too): every file other than profile.yaml, except the files of BLANK_OK holding
+// only white space, and nothing for an empty folder or one that is not there.
+export function profileContents(home, profile) {
+  const dir = profileDir(home, profile);
+  const left = [];
+  const walk = (d, rel) => {
+    let entries;
+    try {
+      entries = fs.readdirSync(d, { withFileTypes: true });
+    } catch (err) {
+      if (err.code === 'ENOENT' || err.code === 'ENOTDIR') return;
+      throw err;
+    }
+    for (const e of entries) {
+      const r = rel ? `${rel}/${e.name}` : e.name;
+      const full = path.join(d, e.name);
+      if (e.isDirectory()) walk(full, r);
+      else if (!rel && e.name === 'profile.yaml') continue;
+      else if (!rel && BLANK_OK.has(e.name.normalize('NFC')) && e.isFile() && fs.readFileSync(full, 'utf8').trim() === '') continue;
+      else left.push(r.normalize('NFC'));
+    }
+  };
+  walk(dir, '');
+  return left.sort();
+}
+
+// Moves a profile's folder to the new name's. Refuses when the new name's folder is there
+// already. Returns whether there was a folder to move.
+export function renameProfileFolder(home, from, to) {
+  const a = profileDir(home, from);
+  const b = profileDir(home, to);
+  if (!fs.existsSync(a)) return false;
+  if (a !== b && fs.existsSync(b)) throw new LedgerError([`プロフィール「${to}」のフォルダが、もうあります`]);
+  fs.renameSync(a, b);
+  return true;
+}
+
+// Moves a profile's folder into <home>/profiles/.deleted (DELETED_DIR) and returns where it
+// went, relative to <home>, or null when the profile has no folder.
+export function retireProfileFolder(home, profile, now = new Date()) {
+  const dir = profileDir(home, profile);
+  if (!fs.existsSync(dir)) return null;
+  const base = path.resolve(home, PROFILES_DIR, DELETED_DIR);
+  fs.mkdirSync(base, { recursive: true, mode: 0o700 });
+  const stamp = now.toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z');
+  const to = path.join(base, `${path.basename(dir)}.${stamp}`);
+  fs.renameSync(dir, to);
+  return path.relative(path.resolve(home), to).split(path.sep).join('/');
+}

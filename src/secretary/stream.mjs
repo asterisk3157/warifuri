@@ -51,6 +51,8 @@ const TOOL_STEPS = {
   propose: ['write', '案を残しました'],
   proposal_done: ['write', '案に済みの印を付けました'],
   withdraw_proposal: ['write', '案を取り下げました'],
+  rename_profile: ['write', 'プロフィールの名前を変えました'],
+  delete_profile: ['write', 'プロフィールを消しました'],
   autonomy_outcome: ['write', '自律度に記録しました'],
   autonomy_set: ['write', '自律度を変えました'],
   ask: ['ask', '質問を出しました'],

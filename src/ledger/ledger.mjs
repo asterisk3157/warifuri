@@ -2182,6 +2182,84 @@ export function openLedger(path, options = {}) {
     });
   }
 
+  // Where a profile's name is used in the ledger (compared in NFC): goals, places, the people
+  // in it (person_profiles) and their items and memos of it, the devices whose scope names it,
+  // and the slots of the week (週の型) that say its work goes there. { goals, places, people,
+  // items, memos, devices: [names], week_slots, empty }.
+  function profileUsage(name) {
+    if (typeof name !== 'string' || name.trim() === '') throw new LedgerError(['プロフィールの名前がありません']);
+    const n = name.normalize('NFC');
+    const count = (table) => all(`SELECT profile FROM ${table} WHERE profile IS NOT NULL`).filter((r) => r.profile.normalize('NFC') === n).length;
+    const devices = all('SELECT name, scope FROM devices WHERE scope IS NOT NULL')
+      .filter((r) => scopeNames(parseScope(r.scope)).includes(n))
+      .map((r) => r.name);
+    const weekSlots = weekSlotsOf().filter((x) => typeof x.profile === 'string' && x.profile.normalize('NFC') === n).length;
+    const out = {
+      goals: count('goals'), places: count('places'), people: count('person_profiles'), items: count('person_items'),
+      memos: count('person_memos'), devices, week_slots: weekSlots,
+    };
+    out.empty = !out.goals && !out.places && !out.people && !out.items && !out.memos && !devices.length && !weekSlots;
+    return out;
+  }
+  // The profile names a scope names: those it shows and those it hides things of.
+  const scopeNames = (scope) => [...(scope?.profiles ?? []), ...Object.keys(scope?.hide ?? {})].map((p) => p.normalize('NFC'));
+  const weekSlotsOf = () => {
+    const raw = getSettings('week').slots;
+    try {
+      const slots = raw === undefined ? [] : JSON.parse(raw);
+      return Array.isArray(slots) ? slots : [];
+    } catch {
+      return [];
+    }
+  };
+
+  // Renames a profile in the ledger (the folder is the caller's): every goal, place, person's
+  // membership, item and memo of it, the devices' scopes and the slots of the week. The new
+  // name must not be in use. In one transaction, with one record (entity 'knowledge', the
+  // new name as its id, action rename) of what moved. Returns profileUsage of the new name.
+  function renameProfile(from, to, opts) {
+    const w = requireWriter(opts);
+    const problems = [];
+    for (const [v, label] of [[from, '変える前の名前'], [to, '新しい名前']]) {
+      if (typeof v !== 'string' || v.trim() === '') problems.push(`${label}がありません`);
+    }
+    if (problems.length) throw new LedgerError(problems);
+    const a = from.normalize('NFC');
+    const b = to.trim().normalize('NFC');
+    if (a === b) throw new LedgerError(['前と同じ名前です']);
+    if (!profileUsage(b).empty) throw new LedgerError([`プロフィール「${b}」は、もう使われています。2つをまとめることはできません`]);
+    return transaction(() => {
+      const moved = {};
+      for (const table of ['goals', 'places', 'person_profiles', 'person_items', 'person_memos']) {
+        const olds = [...new Set(all(`SELECT DISTINCT profile FROM ${table} WHERE profile IS NOT NULL`).map((r) => r.profile).filter((p) => p.normalize('NFC') === a))];
+        let n = 0;
+        for (const old of olds) n += Number(db.prepare(`UPDATE ${table} SET profile = ? WHERE profile = ?`).run(b, old).changes);
+        if (n) moved[table] = n;
+      }
+      const rename = (p) => (p.normalize('NFC') === a ? b : p);
+      for (const r of all('SELECT name, scope FROM devices WHERE scope IS NOT NULL')) {
+        const scope = parseScope(r.scope);
+        if (!scopeNames(scope).includes(a)) continue;
+        const next = {
+          ...scope,
+          profiles: scope.profiles === null ? null : [...new Set(scope.profiles.map(rename))],
+          hide: Object.fromEntries(Object.entries(scope.hide ?? {}).map(([k, v]) => [rename(k), v])),
+        };
+        db.prepare('UPDATE devices SET scope = ? WHERE name = ?').run(JSON.stringify(next), r.name);
+        record(w, 'device', r.name, 'scope', { scope: { before: scope, after: next } });
+        (moved.devices ??= []).push(r.name);
+      }
+      const slots = weekSlotsOf();
+      if (slots.some((x) => typeof x.profile === 'string' && x.profile.normalize('NFC') === a)) {
+        const next = slots.map((x) => (typeof x.profile === 'string' ? { ...x, profile: rename(x.profile) } : x));
+        setSettings('week', { slots: JSON.stringify(next) }, w);
+        moved.week_slots = slots.filter((x) => typeof x.profile === 'string' && x.profile.normalize('NFC') === a).length;
+      }
+      record(w, 'knowledge', b, 'rename', { profile: { before: a, after: b }, moved });
+      return { ...profileUsage(b), moved };
+    });
+  }
+
   // Every order between tasks, as { before_id, after_id }.
   function blocks() {
     return all('SELECT before_id, after_id FROM blocks ORDER BY before_id, after_id').map((r) => ({ ...r }));
@@ -2751,6 +2829,8 @@ export function openLedger(path, options = {}) {
     listProposals,
     markProposalDone,
     withdrawProposals,
+    profileUsage,
+    renameProfile,
     blocks,
     getSettings,
     setSettings,
