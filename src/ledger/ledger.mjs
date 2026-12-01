@@ -19,6 +19,7 @@ import { comparablePath, deepestContaining } from './paths.mjs';
 import { renderFlow } from './flow.mjs';
 import { oauthStore } from './oauth.mjs';
 import { peopleStore } from './people.mjs';
+import { originStore } from './origin.mjs';
 import { githubStore } from './github.mjs';
 import { normalizeScope, parseScope } from './scope.mjs';
 import {
@@ -100,7 +101,7 @@ const HABIT_EDITABLE = ['title', 'rule', 'duration_min', 'goal_id', 'active'];
 const FLAG_FIELDS = ['due_provisional', 'human_led', 'active', 'delegated', 'cloud_ok', 'unverified'];
 const REPORT_COLUMNS = ['id', 'kind', 'title', 'body', 'device', 'created_at'];
 const CHECK_COLUMNS = ['id', 'kind', 'title', 'body', 'url', 'task_id', 'profile', 'device', 'actor', 'state', 'note', 'decided_at', 'decided_by', 'created_at'];
-export const CHECK_KINDS = ['closed', 'pr', 'deploy', 'draft', 'outside', 'other'];
+export const CHECK_KINDS = ['closed', 'pr', 'deploy', 'draft', 'outside', 'origin', 'other'];
 // How many reports one read returns: by default, and at most.
 export const REPORTS_DEFAULT = 10;
 export const REPORTS_MAX = 50;
@@ -809,6 +810,9 @@ export function openLedger(path, options = {}) {
     if (c.state !== 'open') problems.push(`確認待ち ${id} はもう答えが出ています(${c.state === 'ok' ? 'OK' : '戻した'})`);
     if (!['ok', 'return'].includes(decision)) problems.push('答え(decision)は ok か return です');
     if (note !== undefined && note !== null && typeof note !== 'string') problems.push('note は文字列です');
+    // An answer from a task's conversation goes to an AI outside only on the person's own word,
+    // given on the Web screens (原則26).
+    if (c.kind === 'origin' && w.actor !== 'web') problems.push('元の会話の答えは、ユーザーが Web の確認待ちの画面で決めます');
     if (problems.length) throw new LedgerError(problems);
     const line = blank(note) ? null : note.trim();
     return transaction(() => {
@@ -816,6 +820,10 @@ export function openLedger(path, options = {}) {
       const t = nowIso();
       db.prepare('UPDATE checks SET state = ?, note = ?, decided_at = ?, decided_by = ? WHERE id = ?').run(state, line, t, w.actor, id);
       record(w, 'check', id, 'decide', { state: { before: 'open', after: state }, ...(line ? { note: { before: null, after: line } } : {}) });
+      if (c.kind === 'origin') {
+        const asked = origin.decided(c, decision, w);
+        return { ...getCheck(id), ...(asked ? { origin: asked } : {}) };
+      }
       const task = c.task_id ? getTaskRow(c.task_id) : null;
       let taskOut = null;
       if (task && c.kind === 'outside') {
@@ -2822,6 +2830,8 @@ export function openLedger(path, options = {}) {
   // wrote them, like every other write.
   const store = oauthStore({ db, one, all, transaction, record, now });
   const people = peopleStore({ db, one, all, transaction, record, now, LedgerError, requireWriter });
+  // 元の会話への質問 (origin.mjs).
+  const origin = originStore({ one, all, transaction, record, now, LedgerError, requireWriter, getTaskRow, deviceScope, getDeviceRow, addCheck });
   // The copies of GitHub's pull requests and issues (github.mjs).
   const github = githubStore({ db, one, all, transaction, now, LedgerError });
   // revokeDevice runs only inside revokeKey.
@@ -3017,6 +3027,7 @@ export function openLedger(path, options = {}) {
     activity,
     oauth,
     people,
+    origin,
     github,
     // A flag of its own: DatabaseSync#isOpen is newer than the Node versions warifuri runs on.
     close: () => {
