@@ -262,3 +262,31 @@ test('MCP for_me: a guest reads what it may take, what it missed, its checks and
   const agent = await call(await connect('laptop'), 'for_me');
   assert.ok(agent.data.workable.some((x) => x.id === ids.work));
 });
+
+test('MCP for_me: the secretary\'s notices, narrowed for a guest', async (t) => {
+  const { ledger, ids, connect } = await serve(t, { ...MUSE, hide: { 仕事: ['people', 'knowledge', 'details'] } });
+  const S = { actor: 'secretary', device: 'secretary' };
+  const thread = ledger.ensureThread('secretary', S);
+  const friend = ledger.people.create({ name: '山田花子', birthday: '09-19' }, { profile: '趣味' }, W).id;
+  const colleague = ledger.people.create({ name: '田中', birthday: '09-20' }, { profile: '仕事' }, W).id;
+  ledger.addMessage(thread.id, { role: 'system', body: '締切: 仕事の調べもの、模型の塗料を調べる', data: { deadline: [{ task: ids.work, stage: 'day', due: '2026-12-02' }, { task: ids.hobby, stage: 'day', due: '2026-12-02' }] } }, S);
+  ledger.addMessage(thread.id, { role: 'secretary', body: '朝の報告: 仕事の打ち合わせが10時から', data: { scheduled: 'morning' } }, S);
+  ledger.addMessage(thread.id, { role: 'system', body: '山田花子さんの誕生日まで14日', data: { birthday: [{ person: friend, on: '2026-12-15' }] } }, S);
+  ledger.addMessage(thread.id, { role: 'system', body: '田中さんの誕生日まで14日', data: { birthday: [{ person: colleague, on: '2026-12-16' }] } }, S);
+
+  const agent = await call(await connect('laptop'), 'for_me');
+  assert.deepEqual(agent.data.notices.map((n) => n.kind), ['deadline', 'morning', 'birthday', 'birthday']);
+  assert.equal(agent.data.notices[0].urgent, true);
+
+  const muse = await call(await connect('muse'), 'for_me');
+  assert.deepEqual(muse.data.notices.map((n) => n.kind), ['deadline', 'morning', 'birthday']);
+  const [deadline, morning, birthday] = muse.data.notices;
+  // The 仕事 task, whose details are hidden, is left out of the deadline; the 趣味 one is named.
+  assert.match(deadline.text, /模型の塗料を調べる/);
+  assert.deepEqual(deadline.tasks, [ids.hobby]);
+  assert.doesNotMatch(deadline.text, /仕事の調べもの/);
+  assert.doesNotMatch(JSON.stringify(muse.data.notices), /打ち合わせ/);
+  assert.equal(morning.details_hidden, true);
+  assert.deepEqual(birthday.people, [friend]);
+  assert.doesNotMatch(JSON.stringify(muse.data.notices), /田中/);
+});
