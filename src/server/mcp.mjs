@@ -1876,7 +1876,7 @@ async function handleMcp(ledger, knowledge, req, res, secretaryDevice, chat, ext
 
 // The HTTP API for scripts such as hooks. Machine keys only: OAuth tokens are issued for /mcp
 // alone (their resource), and a script on a machine has its key, not a login.
-function apiRouter(ledger, limit, secretaryRuns = () => false, home = null) {
+function apiRouter(ledger, limit, secretaryRuns = () => false, home = null, publicUrl = null) {
   const router = express.Router();
   router.use(rateLimit(limit));
   router.use((req, res, next) => {
@@ -1923,7 +1923,7 @@ function apiRouter(ledger, limit, secretaryRuns = () => false, home = null) {
     if (isSessionId(req.query.session)) {
       ledger.origin.recordSession({ device: req.device, session_id: req.query.session, cwd: dir, source: typeof req.query.source === 'string' ? req.query.source : null });
     }
-    res.json(briefFor(ledger, { home, device: req.device, dir, sessionId: isSessionId(req.query.session) ? req.query.session : null }));
+    res.json(briefFor(ledger, { home, device: req.device, dir, sessionId: isSessionId(req.query.session) ? req.query.session : null, checksUrl: publicUrl ? `${publicUrl.replace(/\/+$/, '')}/checks` : null }));
   });
   // 元の会話への質問 (原則26), for the device that holds the conversations: its stop hook binds
   // the conversation that started a task; its answerer takes the questions, one at a time, and
@@ -2047,7 +2047,7 @@ export function createApp({
       res.status(calendarWatch.notify(req.headers) ? 204 : 404).end();
     });
   }
-  app.use('/api', apiRouter(ledger, apiLimit, () => typeof secretaryDevice === 'string' && (chat ? chat.on : true), home));
+  app.use('/api', apiRouter(ledger, apiLimit, () => typeof secretaryDevice === 'string' && (chat ? chat.on : true), home, publicUrl));
   web = createWeb({
     ledger, home, host, publicUrl, trustProxy, githubUser: oauth?.githubUser ?? null, githubLogin: Boolean(oauth), operatorContact, chat, limit: webLimit,
     secretaryDevice: typeof secretaryDevice === 'string' ? secretaryDevice : null, serverDevices, monitor, cameras, cameraAuth,

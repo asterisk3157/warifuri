@@ -80,7 +80,7 @@ function peopleOf(ledger, profile, held) {
 
 // The brief for `device` in `dir`. home: the data directory (null: no knowledge is read).
 // Outside any place of the device: { place: null, text: null }.
-export function briefFor(ledger, { home = null, device, dir, sessionId = null }) {
+export function briefFor(ledger, { home = null, device, dir, sessionId = null, checksUrl = null }) {
   const found = ledger.placeFor(device, dir);
   if (!found) return { place: null, text: null };
   const place = { id: found.id, name: found.name, profile: found.profile ?? null };
@@ -100,7 +100,7 @@ export function briefFor(ledger, { home = null, device, dir, sessionId = null })
   }
   // What an AI outside did here and waits in 確認待ち (told once per conversation), and the
   // tasks of this profile the person said were not work for it.
-  out.checks = ledger.checkNotices({ device, placeId: place.id, sessionId });
+  out.checks = { ...ledger.checkNotices({ device, placeId: place.id, sessionId }), url: checksUrl };
   out.unsuited = ledger.unsuitedExamples({ limit: 3 }).filter((u) => u.profile === place.profile);
   return { ...out, text: briefText(out) };
 }
@@ -118,7 +118,7 @@ export function checkLines(checks, unsuited = []) {
     if (checks.more > 0) out.push(`- ほか ${checks.more} 件`);
     out.push('ユーザーに伝え、get でタスクの成果を読んで見せます。ユーザーの言葉で decide_check に ok、return(戻す)、unsuited(Muse に向いていなかった。理由つき)を返します。');
   }
-  if (checks?.origin) out.push(`元の会話への質問の答えが ${checks.origin} 件、確認待ちにあります。ユーザーが Web の確認待ちの画面で決めます。`);
+  if (checks?.origin) out.push(`元の会話への答えが ${checks.origin} 件、確認待ちの画面で${checks.url ? `: ${checks.url}` : '決めます'}`);
   if (unsuited.length) {
     out.push('Muse に向いていなかった最近のタスク(cloud_ok を付けるときの参考):');
     for (const u of unsuited) out.push(`- ${u.title ? `「${line(u.title, 50)}」` : '(外の AI が作ったタスク)'}: ${UNSUITED_WORDS[u.reason] ?? u.reason}`);
