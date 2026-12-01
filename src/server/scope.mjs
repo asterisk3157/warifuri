@@ -8,7 +8,9 @@
 // sees in full (details not hidden); with write_profiles set, only for tasks of those profiles.
 // A guest holds (start), lets go of (release) and closes (close) only tasks of its
 // write_profiles marked cloud_ok, with no place and for a while (the hold ends by itself), and
-// closes only what it holds. workable shows it only what it may take.
+// closes only what it holds. workable shows it only what it may take. It asks a task's
+// conversation (ask_origin) only about a task of its write_profiles, and never sees the checks of
+// those questions: an answer reaches it in for_me only once the person said OK.
 
 import { seesProfile, hides, writesProfile } from '../ledger/scope.mjs';
 
@@ -124,8 +126,10 @@ function guestNotice(ledger, scope, n) {
 const GUARDS = {
   checks: {
     after: (ledger, scope, out) => {
+      // A check of a task's conversation (origin) is the person's alone: the answer in it has
+      // not been said OK yet, and a question that could not be answered may say why.
       const checks = out.checks
-        .filter((c) => seesProfile(scope, c.profile ?? null))
+        .filter((c) => c.kind !== 'origin' && seesProfile(scope, c.profile ?? null))
         .map((c) => (hides(scope, c.profile ?? null, 'details') ? { ...pick(c, ['id', 'kind', 'title', 'task_id', 'profile', 'state', 'created_at', 'decided_at']), details_hidden: true } : c));
       return { ...out, checks };
     },
@@ -178,6 +182,9 @@ const GUARDS = {
       if (task.mode !== 'ai_worker') return errorResult(`タスク ${args.task_id} は AI だけで終わるタスク(mode: ai_worker)ではないので、この鍵では持てません`);
       return null;
     },
+  },
+  ask_origin: {
+    before: (ledger, scope, args) => writeRefusal(ledger, scope, args.task_id, '元の会話に聞けません'),
   },
   release: {
     before: (ledger, scope, args, device) =>

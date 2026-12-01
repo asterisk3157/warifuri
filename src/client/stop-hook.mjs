@@ -15,6 +15,8 @@
 // It also asks, once per message, to write down dates and decisions the person spoke of
 // (capture.mjs): WARIFURI_CAPTURE=off turns that off.
 //
+// It also ties the tasks this turn started to this conversation (origin-bind.mjs).
+//
 // Fail-open, like the start gate: no settings, no key, a payload it cannot read, the server
 // unreachable, slow or answering anything but 200, all let the stop through.
 
@@ -22,6 +24,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { askHeld, TIMEOUT_MS } from './gate.mjs';
 import { CAPTURE_REASON, unrecorded } from './capture.mjs';
+import { bindStarts } from './origin-bind.mjs';
 
 export const STATE_FILE = 'stop-reminded.json';
 // Reminders older than this are forgotten, and at most this many are kept.
@@ -78,10 +81,13 @@ export function remindOnce(file, session, taskId, now = new Date()) {
 // to write down dates), stateFile }. When both have something to say, they go in one reason.
 export async function decideStop(
   payload,
-  { url, key, stop = 'on', capture = 'on', stateFile = null },
-  { fetchImpl = fetch, timeoutMs = TIMEOUT_MS, now } = {},
+  { url, key, stop = 'on', capture = 'on', stateFile = null, bindStateFile = null },
+  { fetchImpl = fetch, timeoutMs = TIMEOUT_MS, now, env = process.env } = {},
 ) {
   if (!url || !key) return null;
+  // The tasks this turn started are tied to this conversation (origin-bind.mjs), whatever else
+  // the hook says; a stop already sent back has nothing new to read.
+  if (payload && typeof payload === 'object' && bindStateFile) await bindStarts(payload, { url, key, stateFile: bindStateFile, env, fetchImpl, timeoutMs });
   if (!payload || typeof payload !== 'object' || payload.stop_hook_active === true) return null;
   const session = typeof payload.session_id === 'string' && payload.session_id !== '' ? payload.session_id : null;
   const reasons = [];

@@ -1,6 +1,7 @@
 // 確認待ち: what an AI finished and the person has yet to look at, oldest first, each with OK
 // and 戻す. 戻す asks for a line why (it may be left empty) before it is sent. Below, the last
-// answers. The screen is not drawn again while a reason is being written (busy).
+// answers, and the questions AIs outside put to tasks' conversations. The screen is not drawn
+// again while a reason is being written (busy).
 
 import { h, skel, ago, profileChip } from '../ui.js';
 
@@ -17,9 +18,11 @@ const load = async (api) => {
   return latest;
 };
 
-const KIND = { closed: 'AI が閉じたタスク', pr: 'PR', deploy: 'サーバーへの反映', draft: '下書き', outside: '外から来たタスク', other: 'その他' };
+const KIND = { closed: 'AI が閉じたタスク', pr: 'PR', deploy: 'サーバーへの反映', draft: '下書き', outside: '外から来たタスク', origin: '元の会話への質問', other: 'その他' };
 // What 戻す does to the task, said under the reason.
 const BACK = { closed: 'タスクを開き直します', outside: 'タスクを破棄します' };
+// A question to a task's conversation and where it stands.
+const ORIGIN_STATE = { queued: '回答待ち', running: '回答中', answered: '確認待ち', ok: '渡した', returned: '渡さない', refused: '断った', failed: '失敗' };
 const isWeb = (url) => /^https?:\/\//.test(url ?? '');
 
 async function answer(c, decision, ctx) {
@@ -47,9 +50,21 @@ function backForm(c, ctx) {
   return h('div', { class: 'wf-ck-back' },
     input,
     BACK[c.kind] && c.task ? h('p', { class: 'wf-ck-hint', text: BACK[c.kind] }) : null,
+    c.origin?.state === 'answered' ? h('p', { class: 'wf-ck-hint', text: `答えを ${c.origin.asker} に渡しません` }) : null,
     h('span', { class: 'wf-ck-acts' },
       h('button', { type: 'button', class: 'wf-btn-primary', text: '戻す', disabled: view.busy === c.id, onclick: () => answer(c, 'return', ctx) }),
       h('button', { type: 'button', class: 'wf-btn-line', text: 'キャンセル', onclick: () => { view.back = null; view.note = ''; ctx.rerender(); } })));
+}
+
+// The question and the answer side by side, and what the answering machine noticed in the answer.
+function originBlock(o) {
+  if (o.purged) return h('p', { class: 'wf-ck-hint', text: '保存期間を過ぎたため、本文は削除されました' });
+  return h('div', { class: 'wf-ck-origin' },
+    h('span', { class: 'wf-ck-label', text: `${o.asker} の質問` }),
+    h('p', { class: 'wf-ck-body', text: o.question ?? '' }),
+    o.answer ? h('span', { class: 'wf-ck-label', text: '答え' }) : null,
+    o.answer ? h('p', { class: 'wf-ck-body wf-ck-answer', text: o.answer }) : null,
+    ...(o.flags ?? []).map((f) => h('p', { class: 'wf-ck-hint', text: f })));
 }
 
 function openRow(c, data, ctx) {
@@ -60,7 +75,8 @@ function openRow(c, data, ctx) {
       h('span', { class: 'wf-ck-meta' }, profileChip(c.profile, data.colors), h('span', { text: meta })),
       h('span', { class: 'wf-ck-title', text: c.title }),
       c.body ? h('p', { class: 'wf-ck-body', text: c.body }) : null,
-      isWeb(c.url) ? h('a', { class: 'wf-ck-link', href: c.url, target: '_blank', rel: 'noopener noreferrer', text: c.url }) : c.url ? h('span', { class: 'wf-ck-link', text: c.url }) : null,
+      c.origin ? originBlock(c.origin) : null,
+      c.origin ? null : isWeb(c.url) ? h('a', { class: 'wf-ck-link', href: c.url, target: '_blank', rel: 'noopener noreferrer', text: c.url }) : c.url ? h('span', { class: 'wf-ck-link', text: c.url }) : null,
       view.problem?.id === c.id ? h('p', { class: 'wf-tk-problem', role: 'alert', text: view.problem.text }) : null,
       view.back === c.id ? backForm(c, ctx) : null),
     view.back === c.id ? null : h('span', { class: 'wf-ck-acts' },
@@ -77,9 +93,34 @@ function decidedRow(c, data) {
     h('span', { class: ['wf-ck-state', c.state === 'ok' ? 'wf-ck-ok' : 'wf-ck-returned'], text: c.state === 'ok' ? 'OK' : '差し戻し' }));
 }
 
+function originRow(o, data) {
+  const meta = [o.asker, ORIGIN_STATE[o.state] ?? o.state, ago(o.created_at, new Date(data.now))].join(' · ');
+  return h('li', { class: 'wf-ck-row wf-ck-done' },
+    h('div', { class: 'wf-ck-main' },
+      h('span', { class: 'wf-ck-meta' }, h('span', { text: meta })),
+      h('span', { class: 'wf-ck-title', text: o.task_title ?? o.task_id }),
+      o.purged ? null : h('p', { class: 'wf-ck-body', text: o.question ?? '' })));
+}
+
+// How many days are left of each device's Claude Code sign-in, shown from LOGIN_SHOW_DAYS before.
+const LOGIN_SHOW_DAYS = 14;
+function loginLines(data) {
+  const now = new Date(data.now);
+  const soon = (data.logins ?? [])
+    .map((l) => ({ ...l, days: Math.max(0, Math.floor((Date.parse(l.ends) - now.getTime()) / 86_400_000)) }))
+    .filter((l) => l.days <= LOGIN_SHOW_DAYS);
+  if (!soon.length) return null;
+  const many = (data.logins ?? []).length > 1;
+  return h('section', { class: 'wf-surface wf-ck-login' }, ...soon.map((l) => {
+    const d = new Date(l.ends);
+    return h('p', { class: ['wf-ck-body', l.days <= 4 ? 'wf-ck-returned' : null], text: `${many ? `${l.device} の ` : ''}Claude のサインインはあと ${l.days} 日(${d.getMonth() + 1}/${d.getDate()} まで)` });
+  }));
+}
+
 function render(data, ctx) {
   return h('div', { class: 'wf-page-scroll', data: { scroll: 'checks' } },
     ctx.head('確認待ち'), ctx.banner(),
+    loginLines(data),
     h('section', { class: 'wf-surface' },
       h('div', { class: 'wf-table-head' }, h('h2', { text: `未確認 ${data.open.length}件` })),
       data.open.length
@@ -89,6 +130,11 @@ function render(data, ctx) {
       ? h('section', { class: 'wf-surface' },
         h('div', { class: 'wf-table-head' }, h('h2', { text: '確認済み' })),
         h('ul', { class: 'wf-ck-list' }, ...data.decided.map((c) => decidedRow(c, data))))
+      : null,
+    data.origin?.length
+      ? h('section', { class: 'wf-surface' },
+        h('div', { class: 'wf-table-head' }, h('h2', { text: '元の会話への質問' })),
+        h('ul', { class: 'wf-ck-list' }, ...data.origin.map((o) => originRow(o, data))))
       : null);
 }
 

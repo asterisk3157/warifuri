@@ -1,0 +1,336 @@
+// 元の会話への質問 (原則26): an AI outside asks the conversation that started a task, and the
+// device that holds that conversation answers it, without tools, on the person's machine.
+//
+// - sessions: the conversations an agent started on a device (the session-start hook).
+// - task_sessions: the conversation that started a task. The device's stop hook reads the
+//   conversation's own record of a successful start and binds it; it is never guessed from the
+//   newest conversation of a folder.
+// - origin_asks: one question and what came of it. queued → running (the device took it) →
+//   answered (waits in 確認待ち) → ok / returned (the person's word). A question the device
+//   would not answer is refused; one it could not answer (sign-in, usage, time) is failed.
+//   Both end in 確認待ち too, so the person hears of it. Only an ok answer is given to the asker.
+//
+// Who may ask is checked again whenever the question moves (taken, answered, decided): the
+// asker's key may have lost the right meanwhile. The question and the answer are kept on their
+// row only (records name their length, never their text), and are let go of PURGE_DAYS after
+// the question ended.
+//
+// `ctx` is what openLedger shares with this module.
+
+import { randomInt } from 'node:crypto';
+import { writesProfile } from './scope.mjs';
+
+export const QUESTION_MAX = 1000;
+export const ANSWER_MAX = 4000;
+// How many questions one asker may put in a day, and to one task in a day.
+export const ASKS_PER_DAY = 10;
+export const ASKS_PER_TASK_DAY = 3;
+// A question no device took in this long ends (the machine slept); one taken and not answered
+// in this long ends too (the device stopped).
+export const QUEUED_HOURS = 24;
+export const RUNNING_MINUTES = 30;
+export const PURGE_DAYS = 30;
+// A start the device's stop hook may still bind, this long after.
+export const BIND_HOURS = 48;
+
+// Why a device would not answer (refused) or could not (failed), as the person and the asker
+// read it. The detail the device sends goes to the person only.
+export const REFUSE_KINDS = {
+  off: '答える機械で、質問を受けるのが止まっています',
+  not_allowed: '答える機械で、この会話のフォルダは答えてよい一覧にありません',
+  work: '会話に仕事のフォルダが入っているので、答えません',
+  too_long: '会話が長すぎて、答えられません',
+  no_session: '答える機械に、この会話の記録がありません',
+  revoked: '質問した鍵に、もう質問する権限がありません',
+};
+export const FAIL_KINDS = {
+  auth: '答える機械のサインインが切れています',
+  quota: '答える機械の利用枠が足りません',
+  timeout: '時間内に答えが出ませんでした',
+  isolation: '道具を持たない形で起動できなかったので、答えを捨てました',
+  error: '答える途中で失敗しました',
+  expired: '答える機械が1日のあいだ質問を取りに来ませんでした',
+  stalled: '答える機械が途中で止まりました',
+};
+
+const ID_CHARS = 'abcdefghijklmnopqrstuvwxyz0123456789';
+const pad = (n) => String(n).padStart(2, '0');
+const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+export const isSessionId = (v) => typeof v === 'string' && SESSION_ID.test(v);
+
+export function originStore({ one, all, transaction, record, now, LedgerError, requireWriter, getTaskRow, deviceScope, getDeviceRow, addCheck }) {
+  const iso = () => now().toISOString();
+  const ago = (ms) => new Date(now().getTime() - ms).toISOString();
+  const run = (sql, ...args) => one(`${sql} RETURNING 1`, ...args);
+
+  function newId() {
+    const d = now();
+    const stamp = `${d.getUTCFullYear()}${pad(d.getUTCMonth() + 1)}${pad(d.getUTCDate())}${pad(d.getUTCHours())}${pad(d.getUTCMinutes())}${pad(d.getUTCSeconds())}`;
+    for (;;) {
+      let rand = '';
+      for (let i = 0; i < 6; i += 1) rand += ID_CHARS[randomInt(ID_CHARS.length)];
+      const id = `o_${stamp}_${rand}`;
+      if (!one('SELECT 1 FROM origin_asks WHERE id = ?', id)) return id;
+    }
+  }
+
+  const askRow = (id) => one('SELECT * FROM origin_asks WHERE id = ?', id) ?? null;
+  const view = (r) => (r ? { ...r, flags: r.flags ? JSON.parse(r.flags) : [], usage: r.usage ? JSON.parse(r.usage) : null } : null);
+
+  // A conversation an agent started on the device (the session-start hook). The same one again
+  // (resumed) is kept as it was first seen.
+  function recordSession({ device, session_id: sessionId, cwd = null, source = null }) {
+    if (typeof device !== 'string' || !isSessionId(sessionId)) return false;
+    const c = typeof cwd === 'string' && cwd.startsWith('/') ? cwd.slice(0, 1000) : null;
+    const s = typeof source === 'string' ? source.slice(0, 20) : null;
+    one('INSERT INTO sessions (device, session_id, cwd, source, started_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING RETURNING 1', device, sessionId, c, s, iso());
+    return true;
+  }
+
+  // Binds the conversation that started the task on this device, as the device's stop hook read
+  // it from the conversation. The device must hold the task, or have started it lately.
+  function bind({ task_id: taskId, session_id: sessionId, cwd = null }, opts) {
+    const w = requireWriter(opts);
+    if (!w.device) throw new LedgerError(['会話を結びつけるのは、デバイスの鍵だけです']);
+    const problems = [];
+    if (!isSessionId(sessionId)) problems.push('session_id は会話の id(UUID)です');
+    const task = typeof taskId === 'string' ? getTaskRow(taskId) : null;
+    if (!task) problems.push(`タスク ${taskId} がありません`);
+    if (problems.length) throw new LedgerError(problems);
+    const holds = one('SELECT 1 FROM holds WHERE task_id = ? AND device = ?', taskId, w.device);
+    const started = one(
+      "SELECT 1 FROM records WHERE entity = 'task' AND entity_id = ? AND device = ? AND action IN ('start', 'move') AND at >= ?",
+      taskId, w.device, ago(BIND_HOURS * 3600_000),
+    );
+    if (!holds && !started) throw new LedgerError([`デバイス ${w.device} は、タスク ${taskId} を持っていないか、最近は持っていません`]);
+    const c = typeof cwd === 'string' && cwd.startsWith('/') ? cwd.slice(0, 1000) : null;
+    return transaction(() => {
+      const added = one(
+        'INSERT INTO task_sessions (task_id, device, session_id, cwd, bound_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING RETURNING 1',
+        taskId, w.device, sessionId, c, iso(),
+      );
+      if (added) record(w, 'origin', taskId, 'bind', { session_id: { before: null, after: sessionId } });
+      return { task_id: taskId, device: w.device, session_id: sessionId, bound: Boolean(added) };
+    });
+  }
+
+  // The conversations bound to a task, newest first.
+  const sessionsOf = (taskId) => all('SELECT * FROM task_sessions WHERE task_id = ? ORDER BY bound_at DESC, session_id', taskId);
+
+  // Why the asker may not ask about the task now, or null. Asked again whenever the question moves.
+  function refusal(asker, task) {
+    if (!task) return 'タスクがありません';
+    if (task.state === 'discarded') return 'タスクは破棄されています';
+    const dev = getDeviceRow(asker);
+    if (!dev || dev.revoked_at !== null) return `デバイス ${asker} はもうありません`;
+    const scope = deviceScope(asker);
+    if (!scope) return null;
+    if (!scope.write.includes('ask_origin')) return 'この鍵には、元の会話に聞く権限(ask_origin)がありません';
+    if (!task.profile) return 'プロフィールの付いていないタスクは、仕事かどうかが分からないので、聞けません';
+    if (!writesProfile(scope, task.profile)) return `プロフィール ${task.profile} のタスクは、この鍵では聞けません`;
+    return null;
+  }
+
+  // An AI outside (or an agent) puts a question to the conversation that started the task.
+  function ask({ task_id: taskId, question }, opts) {
+    const w = requireWriter(opts);
+    if (!w.device) throw new LedgerError(['質問を置くのは、デバイスの鍵だけです']);
+    const problems = [];
+    const q = typeof question === 'string' ? question.normalize('NFC').trim() : '';
+    if (q === '') problems.push('質問(question)が要ります');
+    if ([...q].length > QUESTION_MAX) problems.push(`質問は ${QUESTION_MAX} 文字までです`);
+    const task = typeof taskId === 'string' ? getTaskRow(taskId) : null;
+    const why = refusal(w.device, task);
+    if (why) problems.push(task ? why : `タスク ${taskId} がありません`);
+    if (problems.length) throw new LedgerError(problems);
+    const bound = sessionsOf(taskId)[0];
+    if (!bound) throw new LedgerError([`タスク ${taskId} を始めた会話が分かりません。手元のエージェントが start した会話だけに聞けます`]);
+    const open = one("SELECT id FROM origin_asks WHERE task_id = ? AND state IN ('queued','running','answered')", taskId);
+    if (open) throw new LedgerError([`タスク ${taskId} には、まだ答えの出ていない質問 ${open.id} があります。for_me で答えを待ちます`]);
+    const day = ago(24 * 3600_000);
+    if (one('SELECT COUNT(*) AS n FROM origin_asks WHERE asker = ? AND created_at >= ?', w.device, day).n >= ASKS_PER_DAY) {
+      throw new LedgerError([`元の会話への質問は、1日 ${ASKS_PER_DAY} 件までです`]);
+    }
+    if (one('SELECT COUNT(*) AS n FROM origin_asks WHERE task_id = ? AND created_at >= ?', taskId, day).n >= ASKS_PER_TASK_DAY) {
+      throw new LedgerError([`1つのタスクに聞けるのは、1日 ${ASKS_PER_TASK_DAY} 件までです`]);
+    }
+    const row = {
+      id: newId(), task_id: taskId, device: bound.device, session_id: bound.session_id, asker: w.device, actor: w.actor,
+      question: q, state: 'queued', created_at: iso(),
+    };
+    return transaction(() => {
+      one(
+        'INSERT INTO origin_asks (id, task_id, device, session_id, asker, actor, question, state, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING 1',
+        row.id, row.task_id, row.device, row.session_id, row.asker, row.actor, row.question, row.state, row.created_at,
+      );
+      record(w, 'origin', row.id, 'ask', { task_id: { before: null, after: taskId }, device: { before: null, after: row.device }, question_chars: { before: null, after: [...q].length } });
+      return { id: row.id, task_id: taskId, state: 'queued' };
+    });
+  }
+
+  const SERVER = { actor: 'warifuri', device: null };
+  const taskTitle = (taskId) => getTaskRow(taskId)?.title ?? taskId;
+
+  // Ends a question the device would not or could not answer, and tells the person in 確認待ち.
+  function end(a, state, kind, detail, w) {
+    const words = (state === 'refused' ? REFUSE_KINDS : FAIL_KINDS)[kind] ?? FAIL_KINDS.error;
+    const t = iso();
+    const check = addCheck({
+      kind: 'origin', title: `元の会話に聞けませんでした: ${taskTitle(a.task_id)}`, task_id: a.task_id, url: `warifuri:${a.id}`,
+      body: [words, typeof detail === 'string' && detail.trim() ? detail.trim().slice(0, 300) : null].filter(Boolean).join('\n'),
+    }, w);
+    run('UPDATE origin_asks SET state = ?, reason = ?, check_id = ?, decided_at = ?, decided_by = ? WHERE id = ?', state, kind, check.id, t, w.actor, a.id);
+    record(w, 'origin', a.id, state === 'refused' ? 'refuse' : 'fail', { state: { before: a.state, after: state }, reason: { before: null, after: kind } });
+  }
+
+  // Questions no device took for a day, or that a device took and did not answer, end failed.
+  function expire() {
+    const old = all(
+      "SELECT * FROM origin_asks WHERE (state = 'queued' AND created_at < ?) OR (state = 'running' AND claimed_at < ?) ORDER BY created_at",
+      ago(QUEUED_HOURS * 3600_000), ago(RUNNING_MINUTES * 60_000),
+    );
+    if (!old.length) return [];
+    return transaction(() => old.map((a) => {
+      end(a, 'failed', a.state === 'queued' ? 'expired' : 'stalled', null, SERVER);
+      return a.id;
+    }));
+  }
+
+  // The text of questions that ended PURGE_DAYS ago is let go of.
+  function purge() {
+    const cut = ago(PURGE_DAYS * 24 * 3600_000);
+    const due = all(
+      "SELECT id FROM origin_asks WHERE purged_at IS NULL AND state IN ('ok','returned','refused','failed') AND COALESCE(decided_at, answered_at, created_at) < ?",
+      cut,
+    );
+    if (!due.length) return 0;
+    transaction(() => {
+      for (const { id } of due) {
+        run('UPDATE origin_asks SET question = NULL, answer = NULL, flags = NULL, purged_at = ? WHERE id = ?', iso(), id);
+        record(SERVER, 'origin', id, 'purge', {});
+      }
+    });
+    return due.length;
+  }
+
+  // What waits for the device: its queued questions, each checked again. A question whose
+  // asker lost the right is refused here, before the device sees it.
+  function queue(device) {
+    expire();
+    const rows = all("SELECT * FROM origin_asks WHERE state = 'queued' AND device = ? ORDER BY created_at, id", device);
+    const out = [];
+    for (const a of rows) {
+      const why = refusal(a.asker, getTaskRow(a.task_id));
+      if (why) {
+        transaction(() => end(a, 'refused', 'revoked', why, SERVER));
+        continue;
+      }
+      out.push({ id: a.id, task_id: a.task_id, session_id: a.session_id, created_at: a.created_at });
+    }
+    return out;
+  }
+
+  function mine(id, device, state) {
+    const a = askRow(id);
+    if (!a || a.device !== device) throw new LedgerError([`質問 ${id} はありません`]);
+    if (a.state !== state) throw new LedgerError([`質問 ${id} は ${a.state} です`]);
+    return a;
+  }
+
+  // The device takes a question to answer: the question, the conversation, the task.
+  function claim(id, opts) {
+    const w = requireWriter(opts);
+    const a = mine(id, w.device, 'queued');
+    const task = getTaskRow(a.task_id);
+    const why = refusal(a.asker, task);
+    return transaction(() => {
+      if (why) {
+        end(a, 'refused', 'revoked', why, w);
+        return { id, state: 'refused' };
+      }
+      run("UPDATE origin_asks SET state = 'running', claimed_at = ? WHERE id = ?", iso(), id);
+      record(w, 'origin', id, 'claim', { state: { before: 'queued', after: 'running' } });
+      return { id, state: 'running', task_id: a.task_id, task_title: task.title, profile: task.profile, session_id: a.session_id, question: a.question };
+    });
+  }
+
+  // The device's answer, checked on the device already; it waits in 確認待ち for the person.
+  function answer(id, { answer: text, flags = [], usage = null } = {}, opts) {
+    const w = requireWriter(opts);
+    const a = mine(id, w.device, 'running');
+    const problems = [];
+    const t = typeof text === 'string' ? text.normalize('NFC').trim() : '';
+    if (t === '') problems.push('答え(answer)が要ります');
+    if ([...t].length > ANSWER_MAX) problems.push(`答えは ${ANSWER_MAX} 文字までです`);
+    if (!Array.isArray(flags) || !flags.every((f) => typeof f === 'string' && f.length <= 200)) problems.push('flags は短い文字列の一覧です');
+    if (problems.length) throw new LedgerError(problems);
+    const why = refusal(a.asker, getTaskRow(a.task_id));
+    return transaction(() => {
+      if (why) {
+        end(a, 'refused', 'revoked', why, w);
+        return { id, state: 'refused' };
+      }
+      const check = addCheck({ kind: 'origin', title: `元の会話の答え: ${taskTitle(a.task_id)}`, task_id: a.task_id, url: `warifuri:${id}` }, w);
+      const u = usage && typeof usage === 'object' ? JSON.stringify(usage).slice(0, 1000) : null;
+      run("UPDATE origin_asks SET state = 'answered', answer = ?, flags = ?, usage = ?, check_id = ?, answered_at = ? WHERE id = ?", t, JSON.stringify(flags.slice(0, 20)), u, check.id, iso(), id);
+      record(w, 'origin', id, 'answer', { state: { before: 'running', after: 'answered' }, answer_chars: { before: null, after: [...t].length }, flags: { before: null, after: flags.length } });
+      return { id, state: 'answered', check_id: check.id };
+    });
+  }
+
+  // The device would not answer (refused) or could not (failed).
+  function fail(id, { kind, detail } = {}, opts) {
+    const w = requireWriter(opts);
+    const a = mine(id, w.device, 'running');
+    const state = kind in REFUSE_KINDS ? 'refused' : kind in FAIL_KINDS ? 'failed' : null;
+    if (!state) throw new LedgerError([`理由(kind)は ${[...Object.keys(REFUSE_KINDS), ...Object.keys(FAIL_KINDS)].join(', ')} のどれかです`]);
+    transaction(() => end(a, state, kind, detail, w));
+    return { id, state };
+  }
+
+  // The person's word on a check of kind origin (decideCheck calls it inside its transaction).
+  // Only the person decides: the Web screens write as 'web'. An answer said OK goes to the asker
+  // once the asker may still ask; a question that ended without an answer only gets read.
+  function decided(check, decision, w) {
+    const m = /^warifuri:(o_\S+)$/.exec(check.url ?? '');
+    const a = m ? askRow(m[1]) : null;
+    if (!a || a.state !== 'answered') return null;
+    let state = decision === 'ok' ? 'ok' : 'returned';
+    let reason = null;
+    if (state === 'ok') {
+      const why = refusal(a.asker, getTaskRow(a.task_id));
+      if (why) {
+        state = 'refused';
+        reason = 'revoked';
+      }
+    }
+    run('UPDATE origin_asks SET state = ?, reason = COALESCE(?, reason), decided_at = ?, decided_by = ? WHERE id = ?', state, reason, iso(), w.actor, a.id);
+    record(w, 'origin', a.id, 'decide', { state: { before: 'answered', after: state } });
+    return { id: a.id, state };
+  }
+
+  // What the asker gets back: its questions that moved since `from` (or in the last 7 days).
+  // An answer is in only once the person said OK; a question waiting for the person says so.
+  function forAsker(asker, from = null) {
+    const since = from ?? ago(7 * 24 * 3600_000);
+    return all(
+      'SELECT * FROM origin_asks WHERE asker = ? AND MAX(created_at, COALESCE(answered_at, created_at), COALESCE(decided_at, created_at)) >= ? ORDER BY created_at DESC LIMIT 50',
+      asker, since,
+    ).map((a) => ({
+      id: a.id,
+      task_id: a.task_id,
+      state: a.state === 'answered' ? 'waiting_for_person' : a.state,
+      question: a.question,
+      ...(a.state === 'ok' ? { answer: a.answer } : {}),
+      ...(a.state === 'returned' ? { note: 'ユーザーがこの答えを渡さないと決めました。答えの中身が決まらなかったという意味ではありません。聞き方を変えて聞き直すか、ユーザーに直接聞きます' } : {}),
+      ...(a.state === 'refused' || a.state === 'failed' ? { note: (a.state === 'refused' ? REFUSE_KINDS : FAIL_KINDS)[a.reason] ?? FAIL_KINDS.error } : {}),
+      created_at: a.created_at,
+      decided_at: a.decided_at,
+    }));
+  }
+
+  // The questions for the person's screens, newest first: the whole of each.
+  const recent = (limit = 50) => all('SELECT * FROM origin_asks ORDER BY created_at DESC, id DESC LIMIT ?', limit).map(view);
+
+  return { recordSession, bind, sessionsOf, ask, queue, claim, answer, fail, decided, expire, purge, forAsker, get: (id) => view(askRow(id)), recent };
+}

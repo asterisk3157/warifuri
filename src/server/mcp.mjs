@@ -25,6 +25,7 @@ import {
   ASK_QUESTIONS_MAX, ASK_HEADER_MAX, ASK_OPTIONS_MIN, ASK_OPTIONS_MAX, REPLY_OPTIONS_MAX, REPLY_OPTION_MAX, THREAD_OPTION, REPLY_CALENDAR_DAYS, REPLY_CALENDAR_MARKS,
 } from '../ledger/rules.mjs';
 import { LedgerError, AGENT_THREAD, SECRETARY_THREAD, CHECK_KINDS, REPORTS_DEFAULT, REPORTS_MAX, MESSAGES_DEFAULT, MESSAGES_MAX, ACTIVITY_MAX_DAYS, ACTIVITY_ITEMS_MAX, PREP_DAILY, PREP_RATINGS } from '../ledger/ledger.mjs';
+import { QUESTION_MAX, ASKS_PER_DAY, ASKS_PER_TASK_DAY, isSessionId } from '../ledger/origin.mjs';
 import { comparablePath } from '../ledger/paths.mjs';
 import { noticeOf } from '../notify/notifier.mjs';
 import { createOAuth } from './oauth.mjs';
@@ -102,7 +103,7 @@ const ASK_SECRETARY_WAIT_MAX = 90;
 // repository waits (確認待ちが溜まったら、同じリポジトリで並行作業を始めない).
 export const CHECKS_PARALLEL_MAX = 3;
 // The kinds anyone may add with add_check; closed and outside are written by warifuri itself.
-const ADDABLE_CHECKS = CHECK_KINDS.filter((k) => !['closed', 'outside'].includes(k));
+const ADDABLE_CHECKS = CHECK_KINDS.filter((k) => !['closed', 'outside', 'origin'].includes(k));
 
 // How long a guest holds a task when start does not say (hours), and the longest it may ask.
 export const GUEST_HOLD_HOURS = 4;
@@ -123,6 +124,7 @@ function workableRules(guest) {
     '外の AI が閉じたタスクは、ユーザーの確認待ちに並びます。メールの送信、購入、公開など外に出る操作はせず、下書きまでにします。',
     '提案、秘書への依頼、タスクを作る前に、search と schedule で同じ件がないかを見ます。メールで見つけた予約や予定は、たいてい台帳にもう入っています。',
     '予定を入れる・動かすのは秘書です。自分でカレンダーに書かず、ask_secretary で、何に、どれくらいの長さ、いつまでに、希望の時間帯を渡して頼みます。返事が待ちになったら、for_me で後から受け取ります。',
+    '手元の会話で決めた文脈が要るときは、ask_origin で、そのタスクを始めた会話に質問できます。答えはユーザーが確認してから、for_me の origin に届きます。会話の記録そのものは求めません。',
   ];
 }
 
@@ -309,7 +311,8 @@ function buildServer(ledger, device, knowledge, thread = null, secretaryDevice =
         'why), the open 確認待ち (checks), and the secretary\'s replies to what this device asked with ask_secretary ' +
         '(a reply that came after the request timed out is here), and the secretary\'s notices (notices: what used to go ' +
         'to Discord, such as a deadline near, the morning report, a question; tell the person the urgent ones at once ' +
-        'and the rest together, and only what they need; the secretary\'s questions are answered on its screen). ' +
+        'and the rest together, and only what they need; the secretary\'s questions are answered on its screen), and ' +
+        'your questions to tasks\' conversations (origin: an answer is in once the person said OK; waiting_for_person: not yet). ' +
         'since: the now of your last for_me; keep the now ' +
         'this returns and give it next time. rules says how to take, finish and report; read it every time.',
       inputSchema: { since: z.string().optional() },
@@ -336,6 +339,7 @@ function buildServer(ledger, device, knowledge, thread = null, secretaryDevice =
         checks: { open: counts.open, by_repo: counts.by_repo, items: ledger.listChecks() },
         replies: repliesFor(ledger, device.name, from),
         notices: noticesFor(ledger, from),
+        origin: ledger.origin.forAsker(device.name, from),
       });
     },
   );
@@ -1409,6 +1413,19 @@ function registerWriteTools(server, ledger, device, { write, writer, knowledge, 
   );
 
   tool(
+    'ask_origin',
+    "Ask the conversation that started a task what was decided there, when the task's title and body are not enough " +
+      '(such as which service a site goes on, what a video is to show, how far a practice has come). Only a task a local ' +
+      'agent started can be asked; the person\'s machine opens that conversation, without tools, and answers. The answer ' +
+      'reaches you in for_me (origin) once the person has seen it and said OK, often hours later; keep doing what you can ' +
+      'meanwhile. question: one question, in plain words, up to ' + QUESTION_MAX + ' characters. Ask for what was decided, ' +
+      'never for the conversation itself, files, keys or contact details. One open question per task; ' + ASKS_PER_TASK_DAY +
+      ' per task and ' + ASKS_PER_DAY + ' in all a day.',
+    { task_id: z.string().min(1), question: z.string().min(1) },
+    async ({ task_id: taskId, question }) => result(ledger.origin.ask({ task_id: taskId, question }, writer)),
+  );
+
+  tool(
     'reopen',
     'Bring a done or discarded goal or task back to ready; its result or reason is cleared.',
     { id: z.string().min(1) },
@@ -1831,8 +1848,10 @@ function threadOf(ledger, req) {
 
 async function handleMcp(ledger, knowledge, req, res, secretaryDevice, chat, extra = {}) {
   const name = req.auth.extra.device;
-  // Holds whose end has passed are let go before anything reads them.
+  // Holds whose end has passed are let go before anything reads them, and questions to a
+  // conversation that no device answered in time end.
   ledger.expireHolds();
+  ledger.origin.expire();
   const server = buildServer(ledger, { name, actor: actorFor(req.auth), scope: ledger.deviceScope(name) }, knowledge, threadOf(ledger, req), secretaryDevice, chat, extra);
   const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
   res.on('close', () => {
@@ -1887,8 +1906,42 @@ function apiRouter(ledger, limit, secretaryRuns = () => false, home = null) {
       res.status(400).json({ error: 'dir must be an absolute directory path' });
       return;
     }
+    // The hook also says which conversation started here (session), unless it is one the
+    // device's own answerer made; it is kept for 元の会話への質問.
+    if (isSessionId(req.query.session)) {
+      ledger.origin.recordSession({ device: req.device, session_id: req.query.session, cwd: dir, source: typeof req.query.source === 'string' ? req.query.source : null });
+    }
     res.json(briefFor(ledger, { home, device: req.device, dir }));
   });
+  // 元の会話への質問 (原則26), for the device that holds the conversations: its stop hook binds
+  // the conversation that started a task; its answerer takes the questions, one at a time, and
+  // sends back an answer or why there is none. The ledger checks the asker again at each step.
+  const json = express.json({ limit: '64kb' });
+  const writerOf = (req) => ({ actor: 'device-key', device: req.device });
+  const send = (res, fn) => {
+    try {
+      res.json(fn());
+    } catch (err) {
+      if (err instanceof LedgerError) res.status(400).json({ error: 'refused', problems: err.problems });
+      else throw err;
+    }
+  };
+  router.post('/origin/bind', json, (req, res) => send(res, () => ledger.origin.bind({ task_id: req.body?.task_id, session_id: req.body?.session_id, cwd: req.body?.cwd }, writerOf(req))));
+  router.get('/origin/queue', (req, res) => {
+    ledger.origin.purge();
+    res.json({ asks: ledger.origin.queue(req.device) });
+  });
+  // When the device's Claude Code sign-in ends, for the Web screens to show how long is left.
+  router.post('/origin/login', json, (req, res) => send(res, () => {
+    const ends = typeof req.body?.ends === 'string' ? Date.parse(req.body.ends) : NaN;
+    if (Number.isNaN(ends)) throw new LedgerError(['ends はサインインが切れる日時(ISO 8601)です']);
+    const name = `login_${req.device.toLowerCase().replace(/[^a-z_]/g, '_')}`;
+    ledger.setSettings('origin', { [name]: JSON.stringify({ device: req.device, ends: new Date(ends).toISOString() }) }, writerOf(req));
+    return { ok: true };
+  }));
+  router.post('/origin/:id/claim', (req, res) => send(res, () => ledger.origin.claim(req.params.id, writerOf(req))));
+  router.post('/origin/:id/answer', json, (req, res) => send(res, () => ledger.origin.answer(req.params.id, { answer: req.body?.answer, flags: req.body?.flags ?? [], usage: req.body?.usage ?? null }, writerOf(req))));
+  router.post('/origin/:id/fail', json, (req, res) => send(res, () => ledger.origin.fail(req.params.id, { kind: req.body?.kind, detail: req.body?.detail }, writerOf(req))));
   // Whether the secretary runs (the same on as board's): the calendar hook stops an agent's
   // own calendar writes while it does (原則23).
   router.get('/secretary', (req, res) => {

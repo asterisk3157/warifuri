@@ -811,15 +811,33 @@ export function createWeb({
 
   // 確認待ち: the open checks, oldest first, each with its task's state, and the last answers.
   const CHECKS_DECIDED = 10;
+  // A question to a task's conversation (origin), as the person reads it: who asked, what, and
+  // the answer with what the answering machine noticed in it (flags).
+  const askOut = (a) => (a ? {
+    id: a.id, task_id: a.task_id, asker: a.asker, device: a.device, state: a.state, reason: a.reason, question: a.question, answer: a.answer,
+    flags: a.flags, purged: Boolean(a.purged_at), created_at: a.created_at, answered_at: a.answered_at, decided_at: a.decided_at,
+    task_title: ledger.get(a.task_id)?.title ?? null,
+  } : null);
   const checkOut = (c) => {
     const task = c.task_id ? ledger.get(c.task_id) : null;
-    return { ...c, task: task ? { id: task.id, title: task.title, state: task.state, unverified: Boolean(task.unverified) } : null };
+    const m = c.kind === 'origin' ? /^warifuri:(o_\S+)$/.exec(c.url ?? '') : null;
+    return {
+      ...c, task: task ? { id: task.id, title: task.title, state: task.state, unverified: Boolean(task.unverified) } : null,
+      ...(m ? { origin: askOut(ledger.origin.get(m[1])) } : {}),
+    };
   };
+  const ORIGIN_RECENT = 20;
+  // When each device's Claude Code sign-in ends, as its answerer last said (warifuri origin).
+  const loginsOut = () => Object.values(ledger.getSettings('origin'))
+    .map((v) => { try { return JSON.parse(v); } catch { return null; } })
+    .filter((v) => v && typeof v.device === 'string' && !Number.isNaN(Date.parse(v.ends)));
   const checksOut = () => {
     const counts = ledger.checkCounts();
     return {
       now: nowIso(), open: ledger.listChecks().map(checkOut), decided: ledger.listChecks({ state: 'decided', limit: CHECKS_DECIDED }).map(checkOut),
       by_repo: counts.by_repo,
+      origin: ledger.origin.recent(ORIGIN_RECENT).map(askOut),
+      logins: loginsOut(),
     };
   };
   const withColors = (out) => ({ ...out, colors: profileColors(home, [...new Set([...out.open, ...out.decided].map((c) => c.profile).filter(Boolean))]) });

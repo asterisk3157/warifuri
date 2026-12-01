@@ -327,13 +327,13 @@ test('schema: a version 19 file gains preps, empty, and its tasks take one', () 
   raw.prepare("INSERT INTO tasks (id, title, state, mode, created_at, updated_at) VALUES ('t_20261001000000_aaaaaa', 'Old task', 'ready', 'ai_worker', 'x', 'x')").run();
   raw.close();
 
-  assert.equal(SCHEMA_VERSION, 23);
+  assert.equal(SCHEMA_VERSION, 24);
   const L = openLedger(file);
   assert.deepEqual(L.get('t_20261001000000_aaaaaa').preps, []);
   assert.equal(L.writePrep('t_20261001000000_aaaaaa', { summary: 'a' }, ACTOR).summary, 'a');
   L.close();
   const check = new DatabaseSync(file);
-  assert.equal(check.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get().value, '23');
+  assert.equal(check.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get().value, '24');
   assert.throws(() => check.exec("INSERT INTO preps (task_id, actor, summary, created_at) VALUES ('t_none', 'x', 'a', 'x')"), /FOREIGN KEY/);
   check.close();
 });

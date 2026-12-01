@@ -2,7 +2,7 @@
 // The meta table holds schema_version, so later versions can migrate an existing file.
 // Add a new entry to MIGRATIONS for each change; never edit an entry that has shipped.
 
-export const SCHEMA_VERSION = 23;
+export const SCHEMA_VERSION = 24;
 
 const ENUM_STATE = "('ready','running','waiting','deferred','done','discarded')";
 const ENUM_MODE = "('ai_worker','human_with_ai','human')";
@@ -902,6 +902,99 @@ export const MIGRATIONS = [
   INSERT INTO records (id, at, actor, device, entity, entity_id, action, changes)
     SELECT id, at, actor, device, entity, entity_id, action, changes FROM records_v22;
   DROP TABLE records_v22;
+  CREATE INDEX IF NOT EXISTS records_entity ON records(entity_id);
+  CREATE TRIGGER IF NOT EXISTS records_no_update BEFORE UPDATE ON records
+    BEGIN SELECT RAISE(ABORT, 'records are append-only'); END;
+  CREATE TRIGGER IF NOT EXISTS records_no_delete BEFORE DELETE ON records
+    BEGIN SELECT RAISE(ABORT, 'records are append-only'); END;
+  `,
+  // 23 → 24: 元の会話への質問 (原則26). sessions: the conversations an agent started on a
+  // device (its session-start hook). task_sessions: the conversation that started a task, as
+  // the device's stop hook read it from the conversation's own record of start. origin_asks: a
+  // question an AI outside put to a task's conversation, and what came of it; the device that
+  // holds the conversation answers it. checks may be of kind origin (an answer, or a question
+  // that could not be answered, for the person to see). Records may also name 'origin'. The
+  // text of a question and an answer is kept on its row only, never in records, so it can be
+  // let go of when its time is up.
+  `
+  CREATE TABLE sessions (
+    device      TEXT NOT NULL,
+    session_id  TEXT NOT NULL,
+    cwd         TEXT,
+    source      TEXT,
+    started_at  TEXT NOT NULL,
+    PRIMARY KEY (device, session_id)
+  );
+  CREATE TABLE task_sessions (
+    task_id     TEXT NOT NULL REFERENCES tasks(id),
+    device      TEXT NOT NULL,
+    session_id  TEXT NOT NULL,
+    cwd         TEXT,
+    bound_at    TEXT NOT NULL,
+    PRIMARY KEY (task_id, device, session_id)
+  );
+  CREATE INDEX task_sessions_task ON task_sessions(task_id, bound_at);
+  CREATE TABLE origin_asks (
+    id           TEXT PRIMARY KEY,
+    task_id      TEXT NOT NULL REFERENCES tasks(id),
+    device       TEXT NOT NULL,
+    session_id   TEXT NOT NULL,
+    asker        TEXT NOT NULL,
+    actor        TEXT NOT NULL,
+    question     TEXT,
+    answer       TEXT,
+    flags        TEXT,
+    state        TEXT NOT NULL CHECK (state IN ('queued','running','answered','ok','returned','refused','failed')),
+    reason       TEXT,
+    usage        TEXT,
+    check_id     TEXT,
+    created_at   TEXT NOT NULL,
+    claimed_at   TEXT,
+    answered_at  TEXT,
+    decided_at   TEXT,
+    decided_by   TEXT,
+    purged_at    TEXT
+  );
+  CREATE INDEX origin_asks_state ON origin_asks(state, device, created_at);
+  CREATE INDEX origin_asks_task ON origin_asks(task_id, created_at);
+  CREATE INDEX origin_asks_asker ON origin_asks(asker, created_at);
+
+  ALTER TABLE checks RENAME TO checks_v23;
+  CREATE TABLE checks (
+    id          TEXT PRIMARY KEY,
+    kind        TEXT NOT NULL CHECK (kind IN ('closed','pr','deploy','draft','outside','origin','other')),
+    title       TEXT NOT NULL CHECK (length(title) > 0),
+    body        TEXT,
+    url         TEXT,
+    task_id     TEXT REFERENCES tasks(id),
+    profile     TEXT,
+    device      TEXT,
+    actor       TEXT NOT NULL,
+    state       TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open','ok','returned')),
+    note        TEXT,
+    decided_at  TEXT,
+    decided_by  TEXT,
+    created_at  TEXT NOT NULL
+  );
+  INSERT INTO checks SELECT * FROM checks_v23;
+  DROP TABLE checks_v23;
+  CREATE INDEX checks_state ON checks(state, created_at);
+  CREATE INDEX checks_task ON checks(task_id);
+
+  ALTER TABLE records RENAME TO records_v23;
+  CREATE TABLE records (
+    id        INTEGER PRIMARY KEY AUTOINCREMENT,
+    at        TEXT NOT NULL,
+    actor     TEXT NOT NULL CHECK (length(actor) > 0),
+    device    TEXT,
+    entity    TEXT NOT NULL CHECK (entity IN ('goal','task','habit','place','block','autonomy','import','device','oauth','knowledge','booking','settings','report','thread','message','attachment','person','check','origin')),
+    entity_id TEXT NOT NULL,
+    action    TEXT NOT NULL,
+    changes   TEXT NOT NULL
+  );
+  INSERT INTO records (id, at, actor, device, entity, entity_id, action, changes)
+    SELECT id, at, actor, device, entity, entity_id, action, changes FROM records_v23;
+  DROP TABLE records_v23;
   CREATE INDEX IF NOT EXISTS records_entity ON records(entity_id);
   CREATE TRIGGER IF NOT EXISTS records_no_update BEFORE UPDATE ON records
     BEGIN SELECT RAISE(ABORT, 'records are append-only'); END;
