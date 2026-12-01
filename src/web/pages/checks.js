@@ -81,8 +81,11 @@ function backForm(c, ctx) {
 function originBlock(o) {
   if (o.purged) return h('p', { class: 'wf-ck-hint', text: '保存期間を過ぎたため、本文は削除されました' });
   return h('div', { class: 'wf-ck-origin' },
-    h('span', { class: 'wf-ck-label', text: o.kind === 'handoff' ? '頼んだ引き継ぎ書' : `${o.asker} の質問` }),
-    h('p', { class: 'wf-ck-body', text: o.question ?? '' }),
+    // A handoff is asked in the ledger's own fixed words, so only that it was asked is said.
+    o.kind === 'handoff'
+      ? h('span', { class: 'wf-ck-label', text: `${o.asker} が作業の前に引き継ぎ書を頼みました` })
+      : h('span', { class: 'wf-ck-label', text: `${o.asker} の質問` }),
+    o.kind === 'handoff' ? null : h('p', { class: 'wf-ck-body', text: o.question ?? '' }),
     o.answer ? h('span', { class: 'wf-ck-label', text: '元の会話の答え' }) : null,
     o.answer ? h('p', { class: 'wf-ck-body wf-ck-answer', text: o.answer }) : null,
     (o.flags ?? []).length ? h('span', { class: 'wf-ck-label', text: '止まった理由' }) : null,
@@ -92,7 +95,8 @@ function originBlock(o) {
 function row(c, data, ctx) {
   const busy = view.busy === c.id;
   const writing = view.back?.id === c.id;
-  const meta = [KIND[c.kind] ?? c.kind, c.device, ago(c.created_at, new Date(data.now))].filter(Boolean).join(' · ');
+  const kind = c.origin?.kind === 'handoff' ? '引き継ぎ書' : (KIND[c.kind] ?? c.kind);
+  const meta = [kind, c.device, ago(c.created_at, new Date(data.now))].filter(Boolean).join(' · ');
   const [yes, no] = WORDS[c.kind] ?? ['OK', '戻す'];
   const open = (decision) => () => { view.back = { id: c.id, decision }; view.note = ''; view.problem = null; ctx.rerender(); };
   return h('li', { class: 'wf-ck-row' },

@@ -813,7 +813,7 @@ export function createWeb({
   // A question to a task's conversation (origin), as the person reads it: who asked, what, and
   // the answer with what the answering machine noticed in it (flags).
   const askOut = (a) => (a ? {
-    id: a.id, task_id: a.task_id, asker: a.asker, device: a.device, state: a.state, reason: a.reason, question: a.question, answer: a.answer,
+    id: a.id, kind: a.kind, task_id: a.task_id, asker: a.asker, device: a.device, state: a.state, reason: a.reason, question: a.question, answer: a.answer,
     flags: a.flags, purged: Boolean(a.purged_at), created_at: a.created_at, answered_at: a.answered_at, decided_at: a.decided_at, auto: a.decided_by === 'auto',
     task_title: ledger.get(a.task_id)?.title ?? null,
   } : null);
