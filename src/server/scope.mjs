@@ -94,6 +94,33 @@ function profileRefusal(scope, profile, verb) {
   return null;
 }
 
+// A notice of the secretary (for_me) as a guest may see it, or null when it may see none of it.
+// A deadline or a close names only the tasks of profiles the guest sees in full (details not
+// hidden: the work an AI outside is not to take on), and its text is made
+// again from them. A birthday goes only when the guest sees each person's people. The secretary's
+// own words (a question, the morning report, a replan, an alert, a failure) may speak of any
+// profile, so a guest that has anything hidden gets only that there is one, to read on the screen.
+function guestNotice(ledger, scope, n) {
+  if (n.kind === 'deadline' || n.kind === 'auto_closed') {
+    const tasks = (n.tasks ?? []).map((id) => ledger.get(id)).filter((t) => t?.kind === 'task' && seesProfile(scope, t.profile ?? null) && !hides(scope, t.profile ?? null, 'details'));
+    if (!tasks.length) return null;
+    const head = n.kind === 'deadline' ? '締切が近く、まだ終わっていないタスクがあります。' : '秘書が、終わったとみなしてタスクを閉じました。';
+    const lines = tasks.map((t) => `- ${t.title}${n.kind === 'deadline' && t.due ? `(締切 ${String(t.due).slice(0, 10)})` : ''}`);
+    return { ...n, tasks: tasks.map((t) => t.id), text: [head, ...lines].join('\n') };
+  }
+  if (n.kind === 'birthday') {
+    const seen = (n.people ?? []).every((id) => {
+      const profiles = ledger.people.get(id, { all: true })?.profiles ?? [];
+      return profiles.length > 0 && profiles.every((p) => seesProfile(scope, p) && !hides(scope, p, 'people'));
+    });
+    return seen ? n : null;
+  }
+  const hidesAny = Object.values(scope.hide ?? {}).some((items) => items.length);
+  if (!hidesAny) return n;
+  const what = { ask: '秘書から質問', morning: '秘書の朝の報告', replan: '秘書が計画を組み直した知らせ', failure: '秘書が動けなかった知らせ', alert: '秘書からの知らせ' }[n.kind] ?? '秘書からの知らせ';
+  return { id: n.id, kind: n.kind, at: n.at, urgent: n.urgent, text: `${what}があります。中身は秘書の画面で見てください(伏せたプロフィールの話が入りうるので、ここには載せません)。`, details_hidden: true };
+}
+
 const GUARDS = {
   checks: {
     after: (ledger, scope, out) => {
@@ -134,10 +161,11 @@ const GUARDS = {
       const ids = new Set(narrowed.tasks.map((t) => t.id));
       const missed = out.missed.filter((id) => ids.has(id));
       const checks = GUARDS.checks.after(ledger, scope, { checks: out.checks.items }).checks;
+      const notices = (out.notices ?? []).map((n) => guestNotice(ledger, scope, n)).filter(Boolean);
       const { notice: _dropped, ...rest } = out;
       const notice = narrowed.notice ?? (missed.length ? `前回の見回りからある、取ってよいタスクに手が付いていません: ${missed.join(', ')}。取るか、取らない理由を本人に伝えてください` : undefined);
       // The checks' counts are of all profiles; a key that does not see them all gets the count of what it sees.
-      return { ...rest, workable: narrowed.tasks, missed, checks: { open: checks.length, by_repo: {}, items: checks }, ...(notice ? { notice } : {}) };
+      return { ...rest, workable: narrowed.tasks, missed, checks: { open: checks.length, by_repo: {}, items: checks }, notices, ...(notice ? { notice } : {}) };
     },
   },
   start: {

@@ -24,8 +24,9 @@ import {
   STATES, MODES, LOADS, ONLY_AT, BOOKING_KINDS, AUTONOMY_KINDS, AUTONOMY_LEVELS, AUTONOMY_OUTCOMES, REPORT_KINDS, REPORT_BODY_MAX, isValidId,
   ASK_QUESTIONS_MAX, ASK_HEADER_MAX, ASK_OPTIONS_MIN, ASK_OPTIONS_MAX, REPLY_OPTIONS_MAX, REPLY_OPTION_MAX, THREAD_OPTION, REPLY_CALENDAR_DAYS, REPLY_CALENDAR_MARKS,
 } from '../ledger/rules.mjs';
-import { LedgerError, AGENT_THREAD, CHECK_KINDS, REPORTS_DEFAULT, REPORTS_MAX, MESSAGES_DEFAULT, MESSAGES_MAX, ACTIVITY_MAX_DAYS, ACTIVITY_ITEMS_MAX, PREP_DAILY, PREP_RATINGS } from '../ledger/ledger.mjs';
+import { LedgerError, AGENT_THREAD, SECRETARY_THREAD, CHECK_KINDS, REPORTS_DEFAULT, REPORTS_MAX, MESSAGES_DEFAULT, MESSAGES_MAX, ACTIVITY_MAX_DAYS, ACTIVITY_ITEMS_MAX, PREP_DAILY, PREP_RATINGS } from '../ledger/ledger.mjs';
 import { comparablePath } from '../ledger/paths.mjs';
+import { noticeOf } from '../notify/notifier.mjs';
 import { createOAuth } from './oauth.mjs';
 import { scopedRegistrar, prepAllowed } from './scope.mjs';
 import { rateLimit } from './limit.mjs';
@@ -128,6 +129,48 @@ function workableRules(guest) {
 // How long for_me looks back for the secretary's replies to this device's requests when no
 // since is given, and how many of the agents' thread's newest messages it reads.
 const FOR_ME_REPLIES_DAYS = 7;
+
+// How long for_me looks back for the secretary's notices when no since is given, in hours.
+const FOR_ME_NOTICES_HOURS = 24;
+
+// The kind of a notice of the secretary's conversation (what noticeOf sends to Discord).
+function noticeKind(m) {
+  if (m.kind === 'ask') return 'ask';
+  if (m.data?.scheduled === 'morning') return 'morning';
+  if (m.data?.scheduled === 'replan') return 'replan';
+  if (m.data?.failure) return 'failure';
+  if (m.data?.deadline) return 'deadline';
+  if (m.data?.auto_closed) return 'auto_closed';
+  if (m.data?.birthday) return 'birthday';
+  return 'alert';
+}
+
+// The secretary's notices since since (or the last FOR_ME_NOTICES_HOURS hours), oldest first:
+// what goes to Discord when the person is not talking (noticeOf), so an AI outside can tell the
+// person instead. urgent: Discord would call the person by name. tasks and people: what a
+// deadline, a close or a birthday is about, so a scope can narrow it (src/server/scope.mjs).
+function noticesFor(ledger, since) {
+  const thread = ledger.getThread(SECRETARY_THREAD.kind);
+  if (!thread) return [];
+  const from = since ?? new Date(Date.now() - FOR_ME_NOTICES_HOURS * 3600_000).toISOString();
+  const out = [];
+  for (const m of ledger.listMessages(thread.id, { limit: MESSAGES_MAX })) {
+    if (m.created_at <= from) continue;
+    const n = noticeOf(m, null);
+    if (!n) continue;
+    out.push({
+      id: m.id,
+      kind: noticeKind(m),
+      at: m.created_at,
+      urgent: Boolean(n.mention),
+      text: n.messages ? n.messages.map((part) => part.text).join('\n') : n.text,
+      ...(m.data?.deadline ? { tasks: m.data.deadline.map((d) => d.task) } : {}),
+      ...(m.data?.auto_closed ? { tasks: m.data.auto_closed.tasks } : {}),
+      ...(m.data?.birthday ? { people: m.data.birthday.map((b) => b.person) } : {}),
+    });
+  }
+  return out;
+}
 
 // The secretary's replies to the requests (ask_secretary) this device made, newest last: each
 // request with the secretary's messages that came after it in the agents' thread, before the next
@@ -264,7 +307,10 @@ function buildServer(ledger, device, knowledge, thread = null, secretaryDevice =
         'heartbeat every 10 minutes): the tasks it may take now (workable), the ones that were already there at ' +
         'since and are still not taken (missed: you saw them last time and did not take them; take them or say ' +
         'why), the open 確認待ち (checks), and the secretary\'s replies to what this device asked with ask_secretary ' +
-        '(a reply that came after the request timed out is here). since: the now of your last for_me; keep the now ' +
+        '(a reply that came after the request timed out is here), and the secretary\'s notices (notices: what used to go ' +
+        'to Discord, such as a deadline near, the morning report, a question; tell the person the urgent ones at once ' +
+        'and the rest together, and only what they need; the secretary\'s questions are answered on its screen). ' +
+        'since: the now of your last for_me; keep the now ' +
         'this returns and give it next time. rules says how to take, finish and report; read it every time.',
       inputSchema: { since: z.string().optional() },
       annotations: readOnly,
@@ -289,6 +335,7 @@ function buildServer(ledger, device, knowledge, thread = null, secretaryDevice =
         ...(missed.length ? { notice: `前回の見回りからある、取ってよいタスクに手が付いていません: ${missed.join(', ')}。取るか、取らない理由を本人に伝えてください` } : {}),
         checks: { open: counts.open, by_repo: counts.by_repo, items: ledger.listChecks() },
         replies: repliesFor(ledger, device.name, from),
+        notices: noticesFor(ledger, from),
       });
     },
   );
