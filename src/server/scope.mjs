@@ -14,6 +14,10 @@
 
 import { seesProfile, hides, writesProfile } from '../ledger/scope.mjs';
 
+export const GUEST_CHECKS_PER_DAY = 10;
+// The kinds a guest adds itself (closed and outside are written by warifuri).
+const ADDABLE = ['pr', 'deploy', 'draft', 'other'];
+
 export const GUEST_READ_TOOLS = ['board', 'get', 'search', 'flow', 'schedule', 'free_time', 'timetable', 'people', 'context', 'prep_candidates', 'workable', 'checks', 'for_me'];
 
 // Whether the scope may write 下調べ to (and be offered) a task of this profile. With
@@ -123,6 +127,10 @@ function guestNotice(ledger, scope, n) {
   return { id: n.id, kind: n.kind, at: n.at, urgent: n.urgent, text: `${what}があります。中身は秘書の画面で見てください(伏せたプロフィールの話が入りうるので、ここには載せません)。`, details_hidden: true };
 }
 
+// The tasks the person said were not work for an AI outside, as a guest may see them: only of
+// its write_profiles.
+const guestUnsuited = (scope, list) => (list ?? []).filter((u) => writesProfile(scope, u.profile ?? null));
+
 const GUARDS = {
   checks: {
     after: (ledger, scope, out) => {
@@ -144,7 +152,11 @@ const GUARDS = {
     },
   },
   add_check: {
-    before: (ledger, scope, args) => {
+    before: (ledger, scope, args, device) => {
+      // A guest's checks are told to the person's conversations; a day's are limited, so it cannot fill them.
+      const today = ledger.listChecks().concat(ledger.listChecks({ state: 'decided', limit: 500 }))
+        .filter((c) => c.device === device && ADDABLE.includes(c.kind) && Date.parse(c.created_at) > Date.now() - 86_400_000).length;
+      if (today >= GUEST_CHECKS_PER_DAY) return errorResult(`この鍵で確認待ちに足せるのは、1日 ${GUEST_CHECKS_PER_DAY} 件までです`);
       if (args.task_id !== undefined) return writeRefusal(ledger, scope, args.task_id, '確認待ちに足せません');
       return profileRefusal(scope, args.profile, '確認待ちに足せません');
     },
@@ -154,7 +166,7 @@ const GUARDS = {
       if (!Array.isArray(scope.write_profiles)) {
         return { ...out, tasks: [], notice: 'この鍵には、書いてよいプロフィール(write_profiles)が決まっていないので、取ってよい仕事はありません' };
       }
-      return { ...out, tasks: out.tasks.filter((t) => writesProfile(scope, t.profile ?? null)) };
+      return { ...out, tasks: out.tasks.filter((t) => writesProfile(scope, t.profile ?? null)), unsuited: guestUnsuited(scope, out.unsuited) };
     },
   },
   for_me: {
@@ -169,7 +181,7 @@ const GUARDS = {
       const { notice: _dropped, ...rest } = out;
       const notice = narrowed.notice ?? (missed.length ? `前回の見回りからある、取ってよいタスクに手が付いていません: ${missed.join(', ')}。取るか、取らない理由を本人に伝えてください` : undefined);
       // The checks' counts are of all profiles; a key that does not see them all gets the count of what it sees.
-      return { ...rest, workable: narrowed.tasks, missed, checks: { open: checks.length, by_repo: {}, items: checks }, notices, ...(notice ? { notice } : {}) };
+      return { ...rest, workable: narrowed.tasks, missed, checks: { open: checks.length, by_repo: {}, items: checks }, notices, unsuited: guestUnsuited(scope, out.unsuited), ...(notice ? { notice } : {}) };
     },
   },
   start: {

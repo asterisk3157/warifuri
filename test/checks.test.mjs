@@ -33,7 +33,7 @@ function seed(ledger) {
 }
 
 test('schema: checks and tasks.unverified are there', () => {
-  assert.equal(SCHEMA_VERSION, 24);
+  assert.equal(SCHEMA_VERSION, 25);
 });
 
 test('a task from outside waits for the person: it is not started or offered until OK', () => {

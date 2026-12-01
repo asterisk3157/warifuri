@@ -24,7 +24,7 @@ import {
   STATES, MODES, LOADS, ONLY_AT, BOOKING_KINDS, AUTONOMY_KINDS, AUTONOMY_LEVELS, AUTONOMY_OUTCOMES, REPORT_KINDS, REPORT_BODY_MAX, isValidId,
   ASK_QUESTIONS_MAX, ASK_HEADER_MAX, ASK_OPTIONS_MIN, ASK_OPTIONS_MAX, REPLY_OPTIONS_MAX, REPLY_OPTION_MAX, THREAD_OPTION, REPLY_CALENDAR_DAYS, REPLY_CALENDAR_MARKS,
 } from '../ledger/rules.mjs';
-import { LedgerError, AGENT_THREAD, SECRETARY_THREAD, CHECK_KINDS, REPORTS_DEFAULT, REPORTS_MAX, MESSAGES_DEFAULT, MESSAGES_MAX, ACTIVITY_MAX_DAYS, ACTIVITY_ITEMS_MAX, PREP_DAILY, PREP_RATINGS } from '../ledger/ledger.mjs';
+import { LedgerError, AGENT_THREAD, SECRETARY_THREAD, CHECK_KINDS, UNSUITED_KINDS, REPORTS_DEFAULT, REPORTS_MAX, MESSAGES_DEFAULT, MESSAGES_MAX, ACTIVITY_MAX_DAYS, ACTIVITY_ITEMS_MAX, PREP_DAILY, PREP_RATINGS } from '../ledger/ledger.mjs';
 import { QUESTION_MAX, ASKS_PER_DAY, ASKS_PER_TASK_DAY, isSessionId } from '../ledger/origin.mjs';
 import { comparablePath } from '../ledger/paths.mjs';
 import { noticeOf } from '../notify/notifier.mjs';
@@ -124,6 +124,7 @@ function workableRules(guest) {
     '外の AI が閉じたタスクは、ユーザーの確認待ちに並びます。メールの送信、購入、公開など外に出る操作はせず、下書きまでにします。',
     '提案、秘書への依頼、タスクを作る前に、search と schedule で同じ件がないかを見ます。メールで見つけた予約や予定は、たいてい台帳にもう入っています。',
     '予定を入れる・動かすのは秘書です。自分でカレンダーに書かず、ask_secretary で、何に、どれくらいの長さ、いつまでに、希望の時間帯を渡して頼みます。返事が待ちになったら、for_me で後から受け取ります。',
+    'unsuited は、ユーザーが「外の AI に向いていなかった」と返した最近のタスクと理由です。似たタスクは取らずに手放します。',
     '手元の会話で決めた文脈が要るときは、ask_origin で、そのタスクを始めた会話に質問できます。答えはユーザーが確認してから、for_me の origin に届きます。会話の記録そのものは求めません。',
   ];
 }
@@ -298,7 +299,7 @@ function buildServer(ledger, device, knowledge, thread = null, secretaryDevice =
       inputSchema: {},
       annotations: readOnly,
     },
-    async () => result({ rules: workableRules(Boolean(device.scope)), tasks: ledger.workable() }),
+    async () => result({ rules: workableRules(Boolean(device.scope)), tasks: ledger.workable(), unsuited: ledger.unsuitedExamples() }),
   );
 
   tools.registerTool(
@@ -340,6 +341,7 @@ function buildServer(ledger, device, knowledge, thread = null, secretaryDevice =
         replies: repliesFor(ledger, device.name, from),
         notices: noticesFor(ledger, from),
         origin: ledger.origin.forAsker(device.name, from),
+        unsuited: ledger.unsuitedExamples(),
       });
     },
   );
@@ -1405,11 +1407,21 @@ function registerWriteTools(server, ledger, device, { write, writer, knowledge, 
 
   tool(
     'decide_check',
-    'Answer a check of 確認待ち, only on the person\'s own word: ok, or return (戻す) with note saying why. Returning ' +
-      'reopens a closed task (the note becomes its next step) and discards a task that came from outside; ok on a task ' +
-      'from outside lets it be started.',
-    { id: z.string().min(1), decision: z.enum(['ok', 'return']), note: z.string().optional() },
-    async ({ id, decision, note }) => result(ledger.decideCheck(id, { decision, note }, writer)),
+    'Answer a check of 確認待ち, only on the person\'s own word, after showing them what it is (get the task to read ' +
+      'what was done): ok, or return (戻す) with note saying why, or unsuited when the person says a task an AI outside ' +
+      'closed was not work for it, with reason: context_local (its context is only on this machine), needs_person (it ' +
+      'needs the person\'s judgment), local_tools (it needs tools on this machine) or other. Returning reopens a closed ' +
+      'task (the note becomes its next step) and discards a task that came from outside; ok on a task from outside lets ' +
+      'it be started. unsuited reopens the task, takes its cloud_ok mark off and says so in its next step; the task is ' +
+      'shown as an example to whoever marks tasks cloud_ok. An answer from a task\'s conversation (kind origin) is ' +
+      'decided on the Web screens only.',
+    {
+      id: z.string().min(1),
+      decision: z.enum(['ok', 'return', 'unsuited']),
+      note: z.string().optional(),
+      reason: z.enum(UNSUITED_KINDS).optional(),
+    },
+    async ({ id, decision, note, reason }) => result(ledger.decideCheck(id, { decision, note, reason }, writer)),
   );
 
   tool(
@@ -1864,7 +1876,7 @@ async function handleMcp(ledger, knowledge, req, res, secretaryDevice, chat, ext
 
 // The HTTP API for scripts such as hooks. Machine keys only: OAuth tokens are issued for /mcp
 // alone (their resource), and a script on a machine has its key, not a login.
-function apiRouter(ledger, limit, secretaryRuns = () => false, home = null) {
+function apiRouter(ledger, limit, secretaryRuns = () => false, home = null, publicUrl = null) {
   const router = express.Router();
   router.use(rateLimit(limit));
   router.use((req, res, next) => {
@@ -1911,7 +1923,7 @@ function apiRouter(ledger, limit, secretaryRuns = () => false, home = null) {
     if (isSessionId(req.query.session)) {
       ledger.origin.recordSession({ device: req.device, session_id: req.query.session, cwd: dir, source: typeof req.query.source === 'string' ? req.query.source : null });
     }
-    res.json(briefFor(ledger, { home, device: req.device, dir }));
+    res.json(briefFor(ledger, { home, device: req.device, dir, sessionId: isSessionId(req.query.session) ? req.query.session : null, checksUrl: publicUrl ? `${publicUrl.replace(/\/+$/, '')}/checks` : null }));
   });
   // 元の会話への質問 (原則26), for the device that holds the conversations: its stop hook binds
   // the conversation that started a task; its answerer takes the questions, one at a time, and
@@ -2035,7 +2047,7 @@ export function createApp({
       res.status(calendarWatch.notify(req.headers) ? 204 : 404).end();
     });
   }
-  app.use('/api', apiRouter(ledger, apiLimit, () => typeof secretaryDevice === 'string' && (chat ? chat.on : true), home));
+  app.use('/api', apiRouter(ledger, apiLimit, () => typeof secretaryDevice === 'string' && (chat ? chat.on : true), home, publicUrl));
   web = createWeb({
     ledger, home, host, publicUrl, trustProxy, githubUser: oauth?.githubUser ?? null, githubLogin: Boolean(oauth), operatorContact, chat, limit: webLimit,
     secretaryDevice: typeof secretaryDevice === 'string' ? secretaryDevice : null, serverDevices, monitor, cameras, cameraAuth,
