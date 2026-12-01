@@ -120,6 +120,7 @@ function workableRules(guest) {
       ? `取るときは start に task_id だけを渡します。持てるのは ${GUEST_HOLD_HOURS} 時間(hours で ${GUEST_HOLD_MAX_HOURS} 時間まで)で、過ぎると自動で外れます。続けるときは、もう一度 start します。`
       : '取るときは start で持ちます。',
     '閉じるときは close に state: done と、1行の result と、成果の置き場所(artifacts。URL か warifuri:<id>)を渡します。自分の機器の中にしかない成果は、置き場所になりません。',
+    '調べた結果や下書きなど文章の成果は、prep で台帳に書き、artifacts に warifuri:<task_id> を渡します。GitHub に置くのは、コードやファイルのときだけです(GitHub への書き込みは、ユーザーの承認待ちで止まることがあるため)。',
     '終わらないときは release に、どこで止めたかを next に1行書いて手放します。',
     '外の AI が閉じたタスクは、ユーザーの確認待ちに並びます。メールの送信、購入、公開など外に出る操作はせず、下書きまでにします。',
     '提案、秘書への依頼、タスクを作る前に、search と schedule で同じ件がないかを見ます。メールで見つけた予約や予定は、たいてい台帳にもう入っています。',
