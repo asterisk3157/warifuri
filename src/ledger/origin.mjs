@@ -114,6 +114,39 @@ export function originStore({ one, all, transaction, record, now, LedgerError, r
     });
   }
 
+  // Binds by hand a conversation that started a task before the stop hook bound them (the
+  // person names both, on the device that holds the conversation; the device has already checked
+  // its folders). The task must be of a profile an AI outside may ask about: a profile in the
+  // write_profiles of a key with ask_origin. A task already bound keeps its conversation unless
+  // force replaces it.
+  function bindByHand({ task_id: taskId, session_id: sessionId, cwd = null, force = false }, opts) {
+    const w = requireWriter(opts);
+    if (!w.device) throw new LedgerError(['会話を結びつけるのは、デバイスの鍵だけです']);
+    const problems = [];
+    if (!isSessionId(sessionId)) problems.push('session_id は会話の id(UUID)です');
+    const task = typeof taskId === 'string' ? getTaskRow(taskId) : null;
+    if (!task) problems.push(`タスク ${taskId} がありません`);
+    else if (task.state === 'discarded') problems.push(`タスク ${taskId} は破棄されています`);
+    else if (!task.profile) problems.push('プロフィールの付いていないタスクは、仕事かどうかが分からないので、結べません');
+    else {
+      const askers = all('SELECT name FROM devices WHERE revoked_at IS NULL').map((r) => deviceScope(r.name)).filter((sc) => sc && sc.write.includes('ask_origin'));
+      if (!askers.some((sc) => writesProfile(sc, task.profile))) problems.push(`プロフィール ${task.profile} のタスクは、元の会話に聞ける鍵がないので、結べません`);
+    }
+    if (problems.length) throw new LedgerError(problems);
+    const before = sessionsOf(taskId);
+    if (before.some((b) => b.device === w.device && b.session_id === sessionId)) return { task_id: taskId, device: w.device, session_id: sessionId, bound: false };
+    if (before.length && !force) {
+      throw new LedgerError([`タスク ${taskId} は、もう会話 ${before[0].session_id} と結ばれています。置き換えるときは force を付けます`]);
+    }
+    const c = typeof cwd === 'string' && cwd.startsWith('/') ? cwd.slice(0, 1000) : null;
+    return transaction(() => {
+      if (before.length) all('DELETE FROM task_sessions WHERE task_id = ? RETURNING 1', taskId);
+      one('INSERT INTO task_sessions (task_id, device, session_id, cwd, bound_at) VALUES (?, ?, ?, ?, ?) RETURNING 1', taskId, w.device, sessionId, c, iso());
+      record(w, 'origin', taskId, 'bind', { session_id: { before: before[0]?.session_id ?? null, after: sessionId }, by_hand: { before: null, after: true } });
+      return { task_id: taskId, device: w.device, session_id: sessionId, bound: true, ...(before.length ? { replaced: before.map((b) => b.session_id) } : {}) };
+    });
+  }
+
   // The conversations bound to a task, newest first.
   const sessionsOf = (taskId) => all('SELECT * FROM task_sessions WHERE task_id = ? ORDER BY bound_at DESC, session_id', taskId);
 
@@ -332,5 +365,5 @@ export function originStore({ one, all, transaction, record, now, LedgerError, r
   // The questions for the person's screens, newest first: the whole of each.
   const recent = (limit = 50) => all('SELECT * FROM origin_asks ORDER BY created_at DESC, id DESC LIMIT ?', limit).map(view);
 
-  return { recordSession, bind, sessionsOf, ask, queue, claim, answer, fail, decided, expire, purge, forAsker, get: (id) => view(askRow(id)), recent };
+  return { recordSession, bind, bindByHand, sessionsOf, ask, queue, claim, answer, fail, decided, expire, purge, forAsker, get: (id) => view(askRow(id)), recent };
 }

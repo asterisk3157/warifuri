@@ -15,7 +15,7 @@ import { ASKS_PER_TASK_DAY } from '../src/ledger/origin.mjs';
 import { startsIn, bindStarts } from '../src/client/origin-bind.mjs';
 import {
   promptFor, folderRefusal, screen, initProblem, outcome, runRound, serverApi, inspect, quoted, readConfig, OFF_FILE,
-  lighten, lightTokens, checkLogin, loginDaysLeft,
+  lighten, lightTokens, checkLogin, loginDaysLeft, bindByHand,
 } from '../src/client/origin.mjs';
 import { decideBrief, loginLine } from '../src/client/brief-hook.mjs';
 
@@ -368,4 +368,42 @@ test('client: how long the sign-in lasts, kept on the machine, sent to the serve
   assert.match(out.hookSpecificOutput.additionalContext, /作業フォルダ: x\n\nClaude のサインインはあと 10 日/);
   const down = JSON.parse(await decideBrief({ cwd: '/x' }, { url: 'http://s', key: 'k', login: left }, { fetchImpl: async () => { throw new Error('down'); }, env: {} }));
   assert.match(down.hookSpecificOutput.additionalContext, /サインインはあと 10 日/);
+});
+
+test('binding by hand: a conversation from before the stop hook, checked on the device and in the ledger', async () => {
+  const ledger = openLedger(':memory:', { now: clock() });
+  const ids = seed(ledger);
+  const OTHER = '33333333-2222-4333-8444-555555555555';
+  // The ledger: a task of a profile some key may ask about, not work, not without a profile.
+  assert.throws(() => ledger.origin.bindByHand({ task_id: ids.work, session_id: SID }, MAC), /元の会話に聞ける鍵がない/);
+  assert.throws(() => ledger.origin.bindByHand({ task_id: ids.loose, session_id: SID }, MAC), /プロフィールの付いていない/);
+  const out = ledger.origin.bindByHand({ task_id: ids.hobby, session_id: SID, cwd: '/home/user/site' }, MAC);
+  assert.equal(out.bound, true);
+  assert.equal(ledger.origin.bindByHand({ task_id: ids.hobby, session_id: SID }, MAC).bound, false);
+  assert.throws(() => ledger.origin.bindByHand({ task_id: ids.hobby, session_id: OTHER }, MAC), /force/);
+  const replaced = ledger.origin.bindByHand({ task_id: ids.hobby, session_id: OTHER, force: true }, MAC);
+  assert.deepEqual(replaced.replaced, [SID]);
+  assert.deepEqual(ledger.origin.sessionsOf(ids.hobby).map((b) => b.session_id), [OTHER]);
+  assert.ok(ledger.records(ids.hobby).some((r) => r.entity === 'origin' && r.action === 'bind' && r.changes.by_hand));
+  // The question goes to the conversation bound by hand.
+  const a = ledger.origin.ask({ task_id: ids.hobby, question: '置き場は？' }, { actor: 'oauth:muse', device: 'muse' });
+  assert.equal(ledger.origin.claim(a.id, MAC).session_id, OTHER);
+
+  // The device: the conversation must be here, its folders allowed and none denied.
+  const projects = path.join(tmpRoot, 'projects-bind');
+  fs.mkdirSync(path.join(projects, 'x'), { recursive: true });
+  const write = (sid, cwds) => fs.writeFileSync(path.join(projects, 'x', `${sid}.jsonl`), cwds.map((c) => JSON.stringify({ type: 'user', cwd: c, message: { content: 'a' } })).join('\n'));
+  write(SID, ['/home/user/site']);
+  write(OTHER, ['/home/user/site', '/home/user/work/a']);
+  const mac = path.join(tmpRoot, 'mac-bind');
+  fs.mkdirSync(mac, { recursive: true });
+  const sent = [];
+  const api = { bindByHand: async (b) => { sent.push(b); return { bound: true } } };
+  assert.match((await bindByHand({ home: mac, api, taskId: ids.hobby, sessionId: SID, projects })).problem, /origin\.json/);
+  fs.writeFileSync(path.join(mac, 'origin.json'), JSON.stringify({ claude: '/bin/false', allow: ['/home/user'], deny: ['/home/user/work'] }));
+  assert.match((await bindByHand({ home: mac, api, taskId: ids.hobby, sessionId: OTHER, projects })).problem, /仕事のフォルダ/);
+  assert.match((await bindByHand({ home: mac, api, taskId: ids.hobby, sessionId: '44444444-2222-4333-8444-555555555555', projects })).problem, /記録が、この機械にありません/);
+  assert.deepEqual(await bindByHand({ home: mac, api, taskId: ids.hobby, sessionId: SID, force: true, projects }), { bound: true });
+  assert.deepEqual(sent, [{ task_id: ids.hobby, session_id: SID, cwd: '/home/user/site', force: true }]);
+  ledger.close();
 });
