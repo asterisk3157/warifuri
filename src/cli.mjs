@@ -20,6 +20,7 @@
 //   warifuri hook gate               (the start gate; a PreToolUse hook, JSON on stdin)
 //   warifuri hook stop               (the end-of-work reminder; a Stop hook, JSON on stdin)
 //   warifuri hook brief              (the session brief; a SessionStart hook, JSON on stdin)
+//   warifuri hook news               (what an AI outside did, not told yet; a UserPromptSubmit hook)
 //   warifuri hook calendar [claude|codex]  (stops calendar writes while the secretary runs, and
 //                                    every calendar tool of a harness on the gcp route)
 //   warifuri hook tools <tool> ...   (the secretary's: stops all but the reads of the tools given)
@@ -55,7 +56,7 @@ import { decideCalendar } from './client/calendar-hook.mjs';
 import { decideStop, STATE_FILE as STOP_STATE_FILE } from './client/stop-hook.mjs';
 import { BIND_STATE_FILE } from './client/origin-bind.mjs';
 import * as origin from './client/origin.mjs';
-import { decideBrief } from './client/brief-hook.mjs';
+import { decideBrief, decideNews } from './client/brief-hook.mjs';
 import { decideTools } from './secretary/tool-hook.mjs';
 import * as secretary from './secretary/secretary.mjs';
 import { createScheduler } from './secretary/scheduler.mjs';
@@ -98,6 +99,7 @@ const USAGE = [
   '       warifuri hook gate',
   '       warifuri hook stop',
   '       warifuri hook brief',
+  '       warifuri hook news',
   '       warifuri hook calendar [claude|codex]',
   '       warifuri origin run|check|status|on|off|plist',
   '       warifuri origin bind <task id> <conversation id> [--force]',
@@ -853,7 +855,7 @@ async function runHook(args) {
     await new Promise((resolve) => (out ? process.stdout.write(`${out}\n`, resolve) : resolve()));
     process.exit(0);
   }
-  const which = args[0] === 'calendar' ? decideCalendar : args[0] === 'stop' ? decideStop : args[0] === 'brief' ? decideBrief : decide;
+  const which = args[0] === 'calendar' ? decideCalendar : args[0] === 'stop' ? decideStop : args[0] === 'brief' ? decideBrief : args[0] === 'news' ? decideNews : decide;
   // hook calendar names the harness it runs in (claude or codex), for its calendar route.
   const harness = args[0] === 'calendar' && ['claude', 'codex'].includes(args[1]) ? args[1] : null;
   const rest = args.slice(harness ? 2 : 1);
@@ -874,6 +876,7 @@ async function runHook(args) {
         url: v.WARIFURI_SERVER_URL, key: readKey(v.WARIFURI_DEVICE_KEY_FILE), gate: v.WARIFURI_GATE,
         ...(setting ? { route: v[setting], setting } : {}),
         ...(args[0] === 'brief' ? { brief: v.WARIFURI_BRIEF, login: origin.loginDaysLeft(cfg.home) } : {}),
+        ...(args[0] === 'news' ? { brief: v.WARIFURI_BRIEF } : {}),
         ...(args[0] === 'stop' ? { stop: v.WARIFURI_STOP, capture: v.WARIFURI_CAPTURE, stateFile: path.join(cfg.home, STOP_STATE_FILE), bindStateFile: path.join(cfg.home, BIND_STATE_FILE) } : {}),
       });
     }
@@ -1020,7 +1023,7 @@ function main(argv) {
     return undefined;
   }
   if (command === 'hook') {
-    if (!['gate', 'stop', 'brief', 'calendar', 'tools'].includes(rest[0])) return usage('hook takes gate, stop, brief, calendar or tools');
+    if (!['gate', 'stop', 'brief', 'news', 'calendar', 'tools'].includes(rest[0])) return usage('hook takes gate, stop, brief, news, calendar or tools');
     runHook(rest);
     return undefined;
   }

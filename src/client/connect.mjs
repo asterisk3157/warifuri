@@ -143,6 +143,7 @@ export const isGateHook = isHook('gate');
 export const isCalendarHook = isHook('calendar');
 export const isStopHook = isHook('stop');
 export const isBriefHook = isHook('brief');
+export const isNewsHook = isHook('news');
 
 // The hooks JSON with exactly one start gate in PreToolUse: { changed, json }. Other hooks,
 // other events and other keys are kept as they are.
@@ -343,6 +344,7 @@ export function connect(cfg, opts, ctx = {}) {
   const command = gateCommand({ env, platform, home: cfg.home, homeIsDefault: ctx.homeIsDefault ?? true });
   const stopCommand = gateCommand({ env, platform, home: cfg.home, homeIsDefault: ctx.homeIsDefault ?? true, which: 'stop' });
   const briefCommand = gateCommand({ env, platform, home: cfg.home, homeIsDefault: ctx.homeIsDefault ?? true, which: 'brief' });
+  const newsCommand = gateCommand({ env, platform, home: cfg.home, homeIsDefault: ctx.homeIsDefault ?? true, which: 'news' });
   const calendarCommand = (harness) => gateCommand({ env, platform, home: cfg.home, homeIsDefault: ctx.homeIsDefault ?? true, which: `calendar ${harness}` });
   const skills = opts.skills ? packageSkills(ctx.packageRoot) : [];
   const skillTargets = new Set();
@@ -369,6 +371,7 @@ export function connect(cfg, opts, ctx = {}) {
         { what: 'the start gate', matcher: h.name === 'claude' ? CLAUDE_MATCHER : CODEX_MATCHER, handler: handler(command, 'warifuri: checking the held task'), isOurs: isGateHook },
         { what: 'the stop reminder', event: 'Stop', handler: handler(stopCommand, 'warifuri: checking the held task'), isOurs: isStopHook },
         { what: 'the session brief', event: 'SessionStart', handler: handler(briefCommand, 'warifuri: reading the brief'), isOurs: isBriefHook },
+        { what: 'the news hook', event: 'UserPromptSubmit', handler: handler(newsCommand, 'warifuri: reading the news'), isOurs: isNewsHook },
         { what: 'the calendar hook', matcher: CALENDAR_MATCHER, handler: handler(calendarCommand(h.name), 'warifuri: checking the calendar'), isOurs: isCalendarHook },
       ];
       const read = readJson(file);

@@ -6,7 +6,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { openLedger } from '../src/ledger/ledger.mjs';
-import { briefFor } from '../src/knowledge/brief.mjs';
+import { briefFor, newsFor, NEWS_HEAD } from '../src/knowledge/brief.mjs';
+import { decideNews } from '../src/client/brief-hook.mjs';
 import { scopedRegistrar } from '../src/server/scope.mjs';
 
 const H = { actor: 'human' };
@@ -116,4 +117,46 @@ test('brief: a task with no place is told where the conversation bound to it wor
   const b = briefFor(ledger, { device: 'mac', dir: '/home/user/site' });
   assert.ok(b.checks.items.some((i) => i.check_id === c.id));
   ledger.close();
+});
+
+test('news: a conversation left open is told, as the person sends something, what came after its start', () => {
+  const { ledger, mine, theirs } = setup();
+  // The conversation started before the AI outside closed anything: its brief told nothing.
+  assert.equal(briefFor(ledger, { device: 'mac', dir: '/home/user/site', sessionId: SID }).checks.items.length, 0);
+  assert.equal(newsFor(ledger, { device: 'mac', dir: '/home/user/site', sessionId: SID }).text, null, 'nothing new, nothing said');
+  const a = closeBy(ledger, mine.id);
+  const first = newsFor(ledger, { device: 'mac', dir: '/home/user/site', sessionId: SID });
+  assert.ok(first.text.startsWith(NEWS_HEAD));
+  assert.match(first.text, new RegExp(`閉じた: 「置き場を調べる」\\(タスク ${mine.id}、確認待ち ${a.id}\\)`));
+  assert.ok(!/ここに指示|外の AI の文|https?:/.test(first.text));
+  assert.equal(newsFor(ledger, { device: 'mac', dir: '/home/user/site', sessionId: SID }).text, null, 'told once');
+  // What the brief told is not told again, and the other way round.
+  closeBy(ledger, theirs.id);
+  assert.equal(briefFor(ledger, { device: 'mac', dir: '/home/user/site', sessionId: SID }).checks.items.length, 1);
+  assert.equal(newsFor(ledger, { device: 'mac', dir: '/home/user/site', sessionId: SID }).text, null);
+  assert.equal(newsFor(ledger, { device: 'mac', dir: '/elsewhere', sessionId: SID }).text, null);
+  assert.equal(newsFor(ledger, { device: 'mac', dir: '/home/user/site', sessionId: null }).text, null);
+  ledger.close();
+});
+
+test('hook news: the UserPromptSubmit JSON, and nothing when it cannot or should not ask', async () => {
+  const asked = [];
+  const fetchImpl = async (u) => {
+    asked.push(String(u));
+    return { status: 200, json: async () => ({ place: { id: 'p' }, text: '知らせ' }) };
+  };
+  const payload = { hook_event_name: 'UserPromptSubmit', cwd: '/home/user/site', session_id: SID, prompt: '続きをお願い' };
+  const out = JSON.parse(await decideNews(payload, { url: 'http://x/', key: 'k' }, { fetchImpl, env: {} }));
+  assert.deepEqual(out, { hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: '知らせ' } });
+  assert.match(asked[0], /^http:\/\/x\/api\/news\?dir=%2Fhome%2Fuser%2Fsite&session=/);
+  assert.ok(!asked[0].includes('prompt') && !asked[0].includes('続き'), 'what the person wrote is never sent');
+  asked.length = 0;
+  assert.equal(await decideNews(payload, { url: 'http://x', key: 'k', brief: 'off' }, { fetchImpl, env: {} }), null);
+  assert.equal(await decideNews({ ...payload, session_id: undefined }, { url: 'http://x', key: 'k' }, { fetchImpl, env: {} }), null);
+  assert.equal(await decideNews({ ...payload, cwd: 'rel' }, { url: 'http://x', key: 'k' }, { fetchImpl, env: {} }), null);
+  assert.deepEqual(asked, []);
+  const broken = async () => { throw new Error('down'); };
+  assert.equal(await decideNews(payload, { url: 'http://x', key: 'k' }, { fetchImpl: broken, env: {} }), null);
+  const empty = async () => ({ status: 200, json: async () => ({ place: { id: 'p' }, text: null }) });
+  assert.equal(await decideNews(payload, { url: 'http://x', key: 'k' }, { fetchImpl: empty, env: {} }), null);
 });

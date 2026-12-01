@@ -41,7 +41,7 @@ import {
   readContext, writeNote, noteRecordChanges, secretaryConfigured, finishPeopleImport, readProfileDefaults, writeProfileDefaults, profileFolders, PROFILE_FIELDS, RECORD_TEXT_CHARS,
   profileContents, renameProfileFolder, retireProfileFolder,
 } from '../knowledge/profiles.mjs';
-import { briefFor } from '../knowledge/brief.mjs';
+import { briefFor, newsFor } from '../knowledge/brief.mjs';
 import { listEntries, sortInbox, splitKnowledge, markStale, SPLIT_LINES } from '../knowledge/tidy.mjs';
 import { profileColors } from './web.mjs';
 import { NOTIFY_PATH as CALENDAR_NOTIFY_PATH } from '../calendar/watch.mjs';
@@ -1925,6 +1925,16 @@ function apiRouter(ledger, limit, secretaryRuns = () => false, home = null, publ
       ledger.origin.recordSession({ device: req.device, session_id: req.query.session, cwd: dir, source: typeof req.query.source === 'string' ? req.query.source : null });
     }
     res.json(briefFor(ledger, { home, device: req.device, dir, sessionId: isSessionId(req.query.session) ? req.query.session : null, checksUrl: publicUrl ? `${publicUrl.replace(/\/+$/, '')}/checks` : null }));
+  });
+  // What an AI outside did here that this conversation has not been told yet, for the hook
+  // that runs each time the person sends something: { place, text } (text null: nothing new).
+  router.get('/news', (req, res) => {
+    const dir = typeof req.query.dir === 'string' ? req.query.dir : '';
+    if (comparablePath(dir) === null || !isSessionId(req.query.session)) {
+      res.status(400).json({ error: 'dir must be an absolute directory path and session a conversation id' });
+      return;
+    }
+    res.json(newsFor(ledger, { device: req.device, dir, sessionId: req.query.session, checksUrl: publicUrl ? `${publicUrl.replace(/\/+$/, '')}/checks` : null }));
   });
   // 元の会話への質問 (原則26), for the device that holds the conversations: its stop hook binds
   // the conversation that started a task; its answerer takes the questions, one at a time, and
