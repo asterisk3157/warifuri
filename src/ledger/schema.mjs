@@ -2,7 +2,7 @@
 // The meta table holds schema_version, so later versions can migrate an existing file.
 // Add a new entry to MIGRATIONS for each change; never edit an entry that has shipped.
 
-export const SCHEMA_VERSION = 24;
+export const SCHEMA_VERSION = 25;
 
 const ENUM_STATE = "('ready','running','waiting','deferred','done','discarded')";
 const ENUM_MODE = "('ai_worker','human_with_ai','human')";
@@ -1000,6 +1000,21 @@ export const MIGRATIONS = [
     BEGIN SELECT RAISE(ABORT, 'records are append-only'); END;
   CREATE TRIGGER IF NOT EXISTS records_no_delete BEFORE DELETE ON records
     BEGIN SELECT RAISE(ABORT, 'records are append-only'); END;
+  `,
+  // 24 → 25: 手元での確認. checks.unsuited: why a task an AI outside closed was not work for it
+  // (context_local, needs_person, local_tools, other), when the person said so (the check is
+  // then returned). check_deliveries: which conversation on which device was told of an open
+  // check (the session-start hook), so the same conversation is not told again, and being told
+  // is kept apart from the person's answer.
+  `
+  ALTER TABLE checks ADD COLUMN unsuited TEXT CHECK (unsuited IS NULL OR unsuited IN ('context_local','needs_person','local_tools','other'));
+  CREATE TABLE check_deliveries (
+    check_id     TEXT NOT NULL REFERENCES checks(id),
+    device       TEXT NOT NULL,
+    session_id   TEXT NOT NULL,
+    delivered_at TEXT NOT NULL,
+    PRIMARY KEY (check_id, device, session_id)
+  );
   `,
 ];
 

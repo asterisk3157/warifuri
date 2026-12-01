@@ -80,7 +80,7 @@ function peopleOf(ledger, profile, held) {
 
 // The brief for `device` in `dir`. home: the data directory (null: no knowledge is read).
 // Outside any place of the device: { place: null, text: null }.
-export function briefFor(ledger, { home = null, device, dir }) {
+export function briefFor(ledger, { home = null, device, dir, sessionId = null }) {
   const found = ledger.placeFor(device, dir);
   if (!found) return { place: null, text: null };
   const place = { id: found.id, name: found.name, profile: found.profile ?? null };
@@ -98,7 +98,32 @@ export function briefFor(ledger, { home = null, device, dir }) {
     }
     out.people = peopleOf(ledger, place.profile, held);
   }
+  // What an AI outside did here and waits in 確認待ち (told once per conversation), and the
+  // tasks of this profile the person said were not work for it.
+  out.checks = ledger.checkNotices({ device, placeId: place.id, sessionId });
+  out.unsuited = ledger.unsuitedExamples({ limit: 3 }).filter((u) => u.profile === place.profile);
   return { ...out, text: briefText(out) };
+}
+
+const CHECK_WORDS = { closed: '閉じた', pr: 'PR を出した', draft: '下書きを置いた' };
+const UNSUITED_WORDS = { context_local: '文脈が手元にしかない', needs_person: 'ユーザーの判断が要る', local_tools: '手元の道具が要る', other: 'その他' };
+
+// The lines on what an AI outside did, in fixed words with ids and the titles the person's side
+// wrote (原則19: nothing an AI outside wrote).
+export function checkLines(checks, unsuited = []) {
+  const out = [];
+  if (checks?.items?.length) {
+    out.push('外の AI がこのフォルダのタスクでしたこと(確認待ち):');
+    for (const c of checks.items) out.push(`- ${CHECK_WORDS[c.kind] ?? c.kind}: ${c.title ? `「${line(c.title, 60)}」` : '(外の AI が作ったタスク)'}(タスク ${c.task_id}、確認待ち ${c.check_id})`);
+    if (checks.more > 0) out.push(`- ほか ${checks.more} 件`);
+    out.push('ユーザーに伝え、get でタスクの成果を読んで見せます。ユーザーの言葉で decide_check に ok、return(戻す)、unsuited(Muse に向いていなかった。理由つき)を返します。');
+  }
+  if (checks?.origin) out.push(`元の会話への質問の答えが ${checks.origin} 件、確認待ちにあります。ユーザーが Web の確認待ちの画面で決めます。`);
+  if (unsuited.length) {
+    out.push('Muse に向いていなかった最近のタスク(cloud_ok を付けるときの参考):');
+    for (const u of unsuited) out.push(`- ${u.title ? `「${line(u.title, 50)}」` : '(外の AI が作ったタスク)'}: ${UNSUITED_WORDS[u.reason] ?? u.reason}`);
+  }
+  return out;
 }
 
 const names = (list, more) => {
@@ -109,7 +134,7 @@ const names = (list, more) => {
 
 // The brief as the text the agent reads: at most BRIEF_MAX_CHARS characters, the last line
 // (where to read the rest) always kept.
-export function briefText({ place, held, tasks = [], more_tasks: moreTasks = 0, knowledge, people }) {
+export function briefText({ place, held, tasks = [], more_tasks: moreTasks = 0, knowledge, people, checks = null, unsuited = [] }) {
   const out = [BRIEF_HEAD, '', `作業フォルダ: ${line(place.name, 60)}${place.profile ? `(プロフィール: ${line(place.profile, 40)})` : '(プロフィールなし)'}`];
   if (held) {
     out.push('', `このデバイスが持っているタスク: 「${line(held.title, 80)}」(${held.id})`);
@@ -122,6 +147,8 @@ export function briefText({ place, held, tasks = [], more_tasks: moreTasks = 0, 
   } else {
     out.push('', 'このデバイスが持っているタスクも、着手できるタスクもありません。');
   }
+  const told = checkLines(checks, unsuited);
+  if (told.length) out.push('', ...told);
   if (knowledge) {
     const f = knowledge.file;
     const parts = [];

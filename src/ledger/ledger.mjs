@@ -100,7 +100,15 @@ const TASK_EDITABLE = [
 const HABIT_EDITABLE = ['title', 'rule', 'duration_min', 'goal_id', 'active'];
 const FLAG_FIELDS = ['due_provisional', 'human_led', 'active', 'delegated', 'cloud_ok', 'unverified'];
 const REPORT_COLUMNS = ['id', 'kind', 'title', 'body', 'device', 'created_at'];
-const CHECK_COLUMNS = ['id', 'kind', 'title', 'body', 'url', 'task_id', 'profile', 'device', 'actor', 'state', 'note', 'decided_at', 'decided_by', 'created_at'];
+const CHECK_COLUMNS = ['id', 'kind', 'title', 'body', 'url', 'task_id', 'profile', 'device', 'actor', 'state', 'note', 'decided_at', 'decided_by', 'created_at', 'unsuited'];
+// Why a task an AI outside closed was not work for it (decide_check unsuited).
+export const UNSUITED_KINDS = ['context_local', 'needs_person', 'local_tools', 'other'];
+const UNSUITED_NEXT = {
+  context_local: 'Muse に向いていなかった: 文脈が手元にしかない。手元で進める',
+  needs_person: 'Muse に向いていなかった: ユーザーの判断が要る。手元で進める',
+  local_tools: 'Muse に向いていなかった: 手元の道具が要る。手元で進める',
+  other: 'Muse に向いていなかった。手元で進める',
+};
 export const CHECK_KINDS = ['closed', 'pr', 'deploy', 'draft', 'outside', 'origin', 'other'];
 // How many reports one read returns: by default, and at most.
 export const REPORTS_DEFAULT = 10;
@@ -802,13 +810,20 @@ export function openLedger(path, options = {}) {
   // The person's answer to a check: ok, or return (戻す) with a line why (note). Returning a
   // check of a closed task reopens the task, with the note left as its next step; returning a
   // check of a task from outside discards the task. OK on a task from outside clears its mark.
-  function decideCheck(id, { decision, note } = {}, opts) {
+  // unsuited (Muse に向いていなかった, with reason: one of UNSUITED_KINDS) answers a task an AI
+  // outside closed: the check is returned, the task reopened, its cloud_ok mark taken off and its
+  // next step set to a fixed line (the note stays on the check: an AI outside reads next).
+  function decideCheck(id, { decision, note, reason } = {}, opts) {
     const w = requireWriter(opts);
     const c = getCheck(id);
     const problems = [];
     if (!c) throw new LedgerError([`確認待ち ${id} はありません`]);
     if (c.state !== 'open') problems.push(`確認待ち ${id} はもう答えが出ています(${c.state === 'ok' ? 'OK' : '戻した'})`);
-    if (!['ok', 'return'].includes(decision)) problems.push('答え(decision)は ok か return です');
+    if (!['ok', 'return', 'unsuited'].includes(decision)) problems.push('答え(decision)は ok か return か unsuited です');
+    if (decision === 'unsuited') {
+      if (!UNSUITED_KINDS.includes(reason)) problems.push(`向いていなかった理由(reason)は ${UNSUITED_KINDS.join(', ')} のどれかです`);
+      if (c.kind !== 'closed' || !c.task_id) problems.push('「向いていなかった」は、外の AI が閉じたタスクの確認待ちにだけ返せます');
+    }
     if (note !== undefined && note !== null && typeof note !== 'string') problems.push('note は文字列です');
     // An answer from a task's conversation goes to an AI outside only on the person's own word,
     // given on the Web screens (原則26).
@@ -820,6 +835,14 @@ export function openLedger(path, options = {}) {
       const t = nowIso();
       db.prepare('UPDATE checks SET state = ?, note = ?, decided_at = ?, decided_by = ? WHERE id = ?').run(state, line, t, w.actor, id);
       record(w, 'check', id, 'decide', { state: { before: 'open', after: state }, ...(line ? { note: { before: null, after: line } } : {}) });
+      if (decision === 'unsuited') {
+        db.prepare('UPDATE checks SET unsuited = ? WHERE id = ?').run(reason, id);
+        record(w, 'check', id, 'unsuited', { unsuited: { before: null, after: reason } });
+        const task = getTaskRow(c.task_id);
+        if (CLOSED_STATES.includes(task.state)) reopen(task.id, w);
+        const after = update(task.id, { cloud_ok: false, next: UNSUITED_NEXT[reason] }, w);
+        return { ...getCheck(id), task: { id: after.id, state: after.state, cloud_ok: after.cloud_ok } };
+      }
       if (c.kind === 'origin') {
         const asked = origin.decided(c, decision, w);
         return { ...getCheck(id), ...(asked ? { origin: asked } : {}) };
@@ -839,6 +862,63 @@ export function openLedger(path, options = {}) {
       }
       return { ...getCheck(id), ...(taskOut ? { task: { id: taskOut.id, state: taskOut.state, unverified: taskOut.unverified } } : {}) };
     });
+  }
+
+  // Whether a device is a guest (has a scope): an AI outside.
+  const isGuest = (device) => Boolean(device && deviceScope(device));
+  // Whether the task was made by an AI outside: its first record was written by a guest. Unlike
+  // unverified, this stays after the person says OK, so its title is never told as if it were
+  // the person's words.
+  function madeByGuest(taskId) {
+    const r = one("SELECT device FROM records WHERE entity = 'task' AND entity_id = ? AND action = 'create' ORDER BY id LIMIT 1", taskId);
+    return isGuest(r?.device);
+  }
+
+  // What waits in 確認待ち for the person about the tasks of a place, as a conversation there is
+  // told of it (the session-start hook): what an AI outside closed, and the pull requests and
+  // drafts it added, each with the check's and task's ids and the task's title (none for a task
+  // an AI outside made); no text an AI outside wrote, no address. The answers from tasks'
+  // conversations are only counted: they are decided on the Web screens. sessionId: the
+  // conversation; a check it was told of already is left out, and the rest is kept as told.
+  function checkNotices({ device, placeId, sessionId = null, limit = 5 }) {
+    const open = listChecks().filter((c) => c.task_id && ['closed', 'pr', 'draft', 'origin'].includes(c.kind));
+    const here = open.filter((c) => {
+      const t = getTaskRow(c.task_id);
+      if (!t) return false;
+      if (t.place_id === placeId) return true;
+      if (c.kind !== 'origin') return false;
+      return all('SELECT cwd FROM task_sessions WHERE task_id = ? AND device = ?', t.id, device).some((b) => b.cwd && placeFor(device, b.cwd)?.id === placeId);
+    });
+    const told = sessionId ? new Set(all('SELECT check_id FROM check_deliveries WHERE device = ? AND session_id = ?', device, sessionId).map((r) => r.check_id)) : new Set();
+    const fresh = here.filter((c) => !told.has(c.id));
+    const items = fresh.filter((c) => c.kind !== 'origin' && (c.kind === 'closed' || isGuest(c.device))).map((c) => {
+      const t = getTaskRow(c.task_id);
+      return { check_id: c.id, kind: c.kind, task_id: t.id, title: madeByGuest(t.id) ? null : t.title, state: t.state };
+    });
+    const origin = fresh.filter((c) => c.kind === 'origin');
+    const shown = items.slice(0, limit);
+    if (sessionId && (shown.length || origin.length)) {
+      const t = nowIso();
+      transaction(() => {
+        for (const c of [...shown, ...origin.map((o) => ({ check_id: o.id }))]) {
+          db.prepare('INSERT INTO check_deliveries (check_id, device, session_id, delivered_at) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING').run(c.check_id, device, sessionId, t);
+        }
+      });
+    }
+    return { items: shown, more: items.length - shown.length, origin: origin.length };
+  }
+
+  // The latest tasks the person said were not work for an AI outside, newest first: the task's
+  // id, title, profile and why. Who sees them is narrowed by the caller (a guest: only its
+  // write_profiles).
+  function unsuitedExamples({ limit = 5, days = 60 } = {}) {
+    const since = new Date(now().getTime() - days * 86_400_000).toISOString();
+    return all('SELECT task_id, unsuited, decided_at FROM checks WHERE unsuited IS NOT NULL AND decided_at >= ? ORDER BY decided_at DESC LIMIT ?', since, limit)
+      .map((r) => {
+        const t = getTaskRow(r.task_id);
+        return t ? { task_id: t.id, title: madeByGuest(t.id) ? null : t.title, profile: t.profile ?? null, reason: r.unsuited, at: r.decided_at } : null;
+      })
+      .filter(Boolean);
   }
 
   // Lets go of every hold whose end has passed, as release does (a running task goes back to
@@ -2935,6 +3015,9 @@ export function openLedger(path, options = {}) {
     listChecks,
     checkCounts,
     decideCheck,
+    checkNotices,
+    unsuitedExamples,
+    madeByGuest,
     createHabit,
     updateHabit,
     stopHabit,
