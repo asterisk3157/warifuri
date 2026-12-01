@@ -93,7 +93,7 @@ export function readConfig(home) {
 
 export const within = (dir, roots) => {
   const d = path.resolve(String(dir).normalize('NFC'));
-  return roots.some((r) => d === r || d.startsWith(r.endsWith(path.sep) ? r : `${r}${path.sep}`));
+  return roots.map((r) => path.resolve(String(r).normalize('NFC'))).some((r) => d === r || d.startsWith(r.endsWith(path.sep) ? r : `${r}${path.sep}`));
 };
 
 // --- the conversation -----------------------------------------------------------------------
