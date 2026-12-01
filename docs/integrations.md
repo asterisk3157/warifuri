@@ -469,6 +469,8 @@ Muse に見えるのはタスクの題と説明だけで、手元の Claude Code
 
 常駐役は、Claude Code の版が変わるたびに、罠(プロジェクトのフック、MCP サーバー、CLAUDE.md)を置いたフォルダで写しを試し、どれも動かないことを確かめてから答えます。手で確かめるときは `warifuri origin check` です。サインイン切れ、利用枠切れ、時間切れ、確かめの失敗は、確認待ちと Mac の通知で知らせ、黙ってやり直しません。止めるときは `warifuri origin off`、戻すときは `warifuri origin on` です。
 
+Claude Code のサインインには期限があり、使い続けても延びません(`claude auth status` の `loginExpiresAt`)。常駐役は1日1回これを見て、切れる4日前から Mac の通知で知らせます。知らせが出たら、`claude auth login` でサインインし直します。
+
 launchd への登録は、次のとおりです。`origin plist` が、いま使っている node と warifuri の絶対パスで設定を出します。
 
 ```bash

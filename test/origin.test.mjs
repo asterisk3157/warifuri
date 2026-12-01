@@ -262,7 +262,7 @@ test('end to end: the AI outside asks over MCP, the device answers over /api, th
   };
   const api = serverApi({ url: base, key: keys.mac });
   const versions = [];
-  const round = await runRound({ home: mac, api, projects, selfTest: async (cfg, v) => { versions.push(v); return null; }, run: fakeRun, version: () => 'v1' });
+  const round = await runRound({ home: mac, api, projects, selfTest: async (cfg, v) => { versions.push(v); return null; }, run: fakeRun, version: () => 'v1', loginEnds: () => null });
   assert.equal(round.answered[0].state, 'answered');
   assert.ok(!runs[0].prompt.startsWith('/'));
   assert.ok(runs[0].prompt.includes('サイトの置き場は何に決めましたか'));
@@ -289,7 +289,7 @@ test('end to end: the AI outside asks over MCP, the device answers over /api, th
   ledger.start(ids.hobby, { device: 'mac' }, { actor: 'device-key', device: 'mac' });
   const again = await call('ask_origin', { task_id: ids.hobby, question: 'もう1つ' });
   assert.equal(again.data.state, 'queued');
-  const off = await runRound({ home: mac, api, projects, selfTest: async () => null, run: fakeRun, version: () => 'v1' });
+  const off = await runRound({ home: mac, api, projects, selfTest: async () => null, run: fakeRun, version: () => 'v1', loginEnds: () => null });
   assert.equal(off.off, true);
   assert.equal(ledger.origin.get(again.data.id).reason, 'off');
   assert.equal(runs.length, 1);
@@ -316,7 +316,7 @@ test('client: a conversation with a work folder anywhere in it is refused', asyn
     fail: async (id, b) => ledger.origin.fail(id, b, MAC),
   };
   let ran = false;
-  await runRound({ home: mac, api, projects, selfTest: async () => null, run: async () => { ran = true; return {}; }, version: () => 'v1' });
+  await runRound({ home: mac, api, projects, selfTest: async () => null, run: async () => { ran = true; return {}; }, version: () => 'v1', loginEnds: () => null });
   assert.equal(ran, false);
   assert.equal(ledger.origin.get(a.id).state, 'refused');
   assert.equal(ledger.origin.get(a.id).reason, 'work');

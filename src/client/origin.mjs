@@ -336,6 +336,19 @@ export function claudeVersion(bin) {
   }
 }
 
+// When Claude Code's sign-in ends (claude auth status: loginExpiresAt), or null. Renewing it
+// does not move that date, so the person signs in again before it.
+export function loginEnds(bin) {
+  try {
+    const out = execFileSync(bin, ['auth', 'status'], { encoding: 'utf8', timeout: 20_000, env: { HOME: os.homedir(), PATH: '/usr/bin:/bin' } });
+    const at = Date.parse(JSON.parse(out).loginExpiresAt ?? '');
+    return Number.isNaN(at) ? null : new Date(at);
+  } catch {
+    return null;
+  }
+}
+export const LOGIN_WARN_DAYS = 4;
+
 // A notice on this machine's screen (macOS), for what the person must fix here.
 export function notifyHere(text) {
   if (process.platform !== 'darwin') return;
@@ -397,7 +410,7 @@ export async function answerOne(ask, { api, cfg, home, projects, run = runCopy }
 
 // One round: the switch, the lock, the version check, then the questions one by one.
 // selfTest(cfg) -> null or the problem; it runs when Claude Code's version changed.
-export async function runRound({ home, api, projects, selfTest, run = runCopy, version: versionOf = claudeVersion, now = () => new Date(), log = () => {} }) {
+export async function runRound({ home, api, projects, selfTest, run = runCopy, version: versionOf = claudeVersion, loginEnds: loginEndsOf = loginEnds, now = () => new Date(), log = () => {} }) {
   const cfg = readConfig(home);
   const asks = await api.queue();
   if (!asks.length) return { asked: 0 };
@@ -435,6 +448,16 @@ export async function runRound({ home, api, projects, selfTest, run = runCopy, v
       log(`Claude Code ${version} の確かめが通りました`);
     }
     const day = now().toISOString().slice(0, 10);
+    // Once a day: tell the person before the sign-in ends, so questions do not fail for it.
+    if (state.login_checked !== day) {
+      const ends = loginEndsOf(cfg.claude);
+      if (ends && ends.getTime() - now().getTime() < LOGIN_WARN_DAYS * 86_400_000) {
+        notifyHere(`Claude Code のサインインが ${ends.toISOString().slice(0, 10)} に切れます。claude auth login でサインインし直してください`);
+        log(`サインインが ${ends.toISOString()} に切れます`);
+      }
+      state.login_checked = day;
+      writeJson(stateFile, state);
+    }
     const done = state.day === day ? state.count ?? 0 : 0;
     const out = [];
     for (const a of asks.slice(0, Math.max(0, Math.min(cfg.per_run, cfg.per_day - done)))) {
