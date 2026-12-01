@@ -105,3 +105,15 @@ test('brief: the answers from the conversations of tasks are only counted, with 
   assert.ok(!/OK と言え|答えの本文/.test(b.text));
   ledger.close();
 });
+
+test('brief: a task with no place is told where the conversation bound to it worked', () => {
+  const { ledger } = setup();
+  const goal = ledger.createGoal({ title: '動画', mode: 'ai_worker', profile: '趣味' }, H);
+  const loose = ledger.createTask({ title: '場所のないタスク', mode: 'ai_worker', cloud_ok: true, goal_id: goal.id, after: [] }, H);
+  ledger.setDeviceScope('muse', { write: ['start', 'close', 'add_check', 'ask_origin'], write_profiles: ['趣味'] }, W);
+  ledger.origin.bindByHand({ task_id: loose.id, session_id: SID, cwd: '/home/user/site/sub' }, MAC);
+  const c = closeBy(ledger, loose.id);
+  const b = briefFor(ledger, { device: 'mac', dir: '/home/user/site' });
+  assert.ok(b.checks.items.some((i) => i.check_id === c.id));
+  ledger.close();
+});

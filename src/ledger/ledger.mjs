@@ -875,7 +875,8 @@ export function openLedger(path, options = {}) {
   }
 
   // What waits in 確認待ち for the person about the tasks of a place, as a conversation there is
-  // told of it (the session-start hook): what an AI outside closed, and the pull requests and
+  // told of it (the session-start hook; a task is here when its place is, or when the conversation
+  // that started it worked here): what an AI outside closed, and the pull requests and
   // drafts it added, each with the check's and task's ids and the task's title (none for a task
   // an AI outside made); no text an AI outside wrote, no address. The answers from tasks'
   // conversations are only counted: they are decided on the Web screens. sessionId: the
@@ -886,7 +887,7 @@ export function openLedger(path, options = {}) {
       const t = getTaskRow(c.task_id);
       if (!t) return false;
       if (t.place_id === placeId) return true;
-      if (c.kind !== 'origin') return false;
+      // A task with no place of its own (or another one) is told where the conversation bound to it worked.
       return all('SELECT cwd FROM task_sessions WHERE task_id = ? AND device = ?', t.id, device).some((b) => b.cwd && placeFor(device, b.cwd)?.id === placeId);
     });
     const told = sessionId ? new Set(all('SELECT check_id FROM check_deliveries WHERE device = ? AND session_id = ?', device, sessionId).map((r) => r.check_id)) : new Set();
