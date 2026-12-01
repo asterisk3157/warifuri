@@ -15,7 +15,7 @@ import { ASKS_PER_TASK_DAY } from '../src/ledger/origin.mjs';
 import { startsIn, bindStarts } from '../src/client/origin-bind.mjs';
 import {
   promptFor, folderRefusal, screen, initProblem, outcome, runRound, serverApi, inspect, quoted, readConfig, OFF_FILE,
-  lighten, lightChars, checkLogin, loginDaysLeft,
+  lighten, lightTokens, checkLogin, loginDaysLeft,
 } from '../src/client/origin.mjs';
 import { decideBrief, loginLine } from '../src/client/brief-hook.mjs';
 
@@ -344,7 +344,9 @@ test('client: the light copy keeps the words and one line per tool, and the chai
   assert.deepEqual(out[1].message.content[0].input, { 用途: 'Bash: 設定を読む' });
   assert.equal(out[2].message.content[0].content, '(省略)');
   assert.ok(!JSON.stringify(out).includes('ghp_secret'), 'no tool output, so no key in it');
-  assert.ok(lightChars(lighten(src, 'new')) < 1000);
+  assert.ok(lightTokens(lighten(src, 'new')) < 13000);
+  const pasted = lighten([JSON.stringify({ type: 'user', uuid: 'p', parentUuid: null, message: { role: 'user', content: 'y'.repeat(50_000) } })], 'n');
+  assert.match(JSON.parse(pasted[0]).message.content, /長い貼り付けのため、残り 48000 文字を省略/);
 });
 
 test('client: how long the sign-in lasts, kept on the machine, sent to the server, said in the brief', async () => {

@@ -11,7 +11,7 @@
 //     "allow": ["/abs/folder", ...],   conversations whose every working folder is in one of these
 //     "deny":  ["/abs/folder", ...],   conversations with any working folder in one of these: never
 //     "claude": "/abs/path/to/claude", "model": "haiku", "timeout_sec": 120,
-//     "max_context_tokens": 150000, "per_run": 3, "per_day": 20 }
+//     "max_context_tokens": 300000, "per_run": 3, "per_day": 20 }
 //
 // A file named origin.off in the data directory, or "on": false, stops it: the questions that
 // come are refused with why. Every round, before anything:
@@ -51,7 +51,7 @@ export const STATE_FILE = 'origin-state.json';
 export const LOCK_FILE = 'origin.lock';
 export const WORK_DIR = 'origin-work';
 
-export const DEFAULTS = { on: true, allow: [], deny: [], claude: null, model: 'haiku', timeout_sec: 120, max_context_tokens: 150_000, per_run: 3, per_day: 20 };
+export const DEFAULTS = { on: true, allow: [], deny: [], claude: null, model: 'haiku', timeout_sec: 120, max_context_tokens: 300_000, per_run: 3, per_day: 20 };
 export const ANSWER_MAX = 4000;
 
 export const ISOLATION_ARGS = [
@@ -162,6 +162,10 @@ export function toolLine(name, input) {
 }
 
 const KEEP_ATTACHMENTS = new Set(['queued_command']);
+// A message longer than this is mostly something pasted (a log, a file, data): its head is kept.
+export const PASTE_MAX = 4000;
+const PASTE_KEEP = 2000;
+const cut = (t) => (typeof t === 'string' && t.length > PASTE_MAX ? `${t.slice(0, PASTE_KEEP)}\n(長い貼り付けのため、残り ${t.length - PASTE_KEEP} 文字を省略)` : t);
 const DROP_KEYS = ['toolUseResult', 'wireToolInputs', 'rendered'];
 
 // The conversation as the answerer reads it: the person's and the agent's words, and one line
@@ -196,6 +200,7 @@ export function lighten(lines, sessionId) {
         if (b?.type === 'tool_result') blocks.push({ type: 'tool_result', tool_use_id: b.tool_use_id, ...(b.is_error ? { is_error: true } : {}), content: b.is_error ? '(失敗)' : '(省略)' });
         else if (b?.type === 'tool_use') blocks.push({ type: 'tool_use', id: b.id, name: b.name, input: { 用途: toolLine(b.name, b.input) } });
         else if (b?.type === 'image' || b?.type === 'document') blocks.push({ type: 'text', text: `(${b.type === 'image' ? '画像' : '文書'}を省略)` });
+        else if (b?.type === 'text') blocks.push({ ...b, text: cut(b.text) });
         else blocks.push(b);
       }
       if (!blocks.length) {
@@ -203,7 +208,8 @@ export function lighten(lines, sessionId) {
         continue;
       }
       d.message = { ...d.message, content: blocks };
-    }
+    } else if (typeof content === 'string') d.message = { ...d.message, content: cut(content) };
+    if (d.type === 'attachment' && typeof d.attachment?.prompt === 'string') d.attachment = { ...d.attachment, prompt: cut(d.attachment.prompt) };
     out.push(d);
   }
   const resolve = (id) => {
@@ -214,21 +220,27 @@ export function lighten(lines, sessionId) {
   return out.map((d) => JSON.stringify({ ...d, ...('parentUuid' in d ? { parentUuid: resolve(d.parentUuid) } : {}), ...('sessionId' in d ? { sessionId } : {}) }));
 }
 
-// The text a light copy gives the model after its last compaction, to guess its size (about
-// 2.5 characters a token for mixed Japanese and code).
-export function lightChars(lines) {
-  let n = 0;
+// About how many tokens a light copy gives the model after its last compaction: a token for
+// every 3 ASCII characters (code, English, JSON) and for every other character (Japanese), and
+// what Claude Code itself adds. Measured against real runs, it errs on the large side.
+export const BASE_TOKENS = 12000;
+export function lightTokens(lines) {
+  let ascii = 0;
+  let other = 0;
   for (const l of lines) {
     const d = JSON.parse(l);
     if (d.type === 'system' && d.subtype === 'compact_boundary') {
-      n = 0;
+      ascii = 0;
+      other = 0;
       continue;
     }
-    n += JSON.stringify(d.message?.content ?? d.attachment ?? '').length;
+    for (const ch of JSON.stringify(d.message?.content ?? d.attachment ?? '')) {
+      if (ch.charCodeAt(0) < 128) ascii += 1;
+      else other += 1;
+    }
   }
-  return n;
+  return Math.round(ascii / 3 + other + BASE_TOKENS);
 }
-export const CHARS_PER_TOKEN = 2.5;
 
 // Why the conversation may not be answered from, or null.
 export function folderRefusal(cwds, cfg) {
@@ -472,7 +484,7 @@ export function serverApi({ url, key, fetchImpl = fetch }) {
 export async function askLight({ cfg, file, question, work, projects = path.join(os.homedir(), '.claude', 'projects'), run = runCopy, spawn }) {
   const id = randomUUID();
   const light = lighten(fs.readFileSync(file, 'utf8').split('\n'), id);
-  const tokens = Math.round(lightChars(light) / CHARS_PER_TOKEN);
+  const tokens = lightTokens(light);
   if (tokens > cfg.max_context_tokens) return { tooLong: true, tokens };
   const dir = path.join(projects, projectDirName(fs.realpathSync(work)));
   const copy = path.join(dir, `${id}.jsonl`);
