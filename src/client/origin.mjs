@@ -475,6 +475,7 @@ export function serverApi({ url, key, fetchImpl = fetch }) {
     answer: (id, body) => call('POST', `/${encodeURIComponent(id)}/answer`, body),
     fail: (id, body) => call('POST', `/${encodeURIComponent(id)}/fail`, body),
     login: (body) => call('POST', '/login', body),
+    bindByHand: (body) => call('POST', '/bind-by-hand', body),
   };
 }
 
@@ -557,6 +558,20 @@ export function loginDaysLeft(home, now = new Date()) {
   if (Number.isNaN(ends)) return null;
   return { days: Math.max(0, Math.floor((ends - now.getTime()) / 86_400_000)), ends: new Date(ends) };
 }
+
+// Binds by hand a conversation of this machine to a task (warifuri origin bind): the conversation
+// must be here, and every folder it worked in allowed and none denied, as for an answer.
+export async function bindByHand({ home, api, taskId, sessionId, force = false, projects }) {
+  const cfg = readConfig(home);
+  if (cfg.missing) return { problem: `${path.join(home, CONFIG_FILE)} がありません` };
+  const file = findTranscript(sessionId, { projects });
+  if (!file) return { problem: `会話 ${sessionId} の記録が、この機械にありません` };
+  const conv = inspect(file);
+  const refused = folderRefusal(conv.cwds, cfg);
+  if (refused) return { problem: `${REFUSAL_WORDS[refused.kind] ?? refused.kind}${refused.detail ? `(${refused.detail})` : ''}` };
+  return api.bindByHand({ task_id: taskId, session_id: sessionId, cwd: conv.cwds[0] ?? null, force });
+}
+const REFUSAL_WORDS = { work: '会話に仕事のフォルダが入っているので、結べません', not_allowed: 'この会話のフォルダは、答えてよい一覧にありません' };
 
 // One round: the switch, the lock, the version check, then the questions one by one.
 // selfTest(cfg) -> null or the problem; it runs when Claude Code's version changed.

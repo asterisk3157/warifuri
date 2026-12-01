@@ -100,6 +100,7 @@ const USAGE = [
   '       warifuri hook brief',
   '       warifuri hook calendar [claude|codex]',
   '       warifuri origin run|check|status|on|off|plist',
+  '       warifuri origin bind <task id> <conversation id> [--force]',
   '       warifuri secretary enable|disable',
   '       warifuri secretary run <nightly|morning|inbox|weekly>',
   '       warifuri google login',
@@ -143,7 +144,8 @@ const USAGE = [
   'started a task (docs/integrations.md). Its own settings are origin.json in the data',
   'directory. run does one round (launchd runs it every minute: plist prints the job), check',
   'checks that Claude Code runs without tools, MCP servers and hooks, status shows the',
-  'settings and the last check, off stops answering and on starts again.',
+  'settings and the last check, off stops answering and on starts again. bind ties a task to',
+  'a conversation that started it before the stop hook could (--force replaces one already tied).',
   'hook calendar stops a write to a calendar through the agent\'s own MCP while the',
   'secretary runs. All of them let the call through whenever they cannot ask.',
   '',
@@ -886,7 +888,7 @@ async function runHook(args) {
 // warifuri origin: the answerer of 元の会話への質問 on this machine (src/client/origin.mjs).
 async function runOrigin(args) {
   const [sub, ...rest] = args;
-  const { values } = parseArgs({ args: rest, options: flagOptions('origin') });
+  const { values, positionals } = parseArgs({ args: rest, options: { ...flagOptions('origin'), force: { type: 'boolean' } }, allowPositionals: true });
   const cfg = loadConfig({ flags: values, command: 'origin' });
   const home = cfg.home;
   const say = (line) => process.stdout.write(`${line}\n`);
@@ -941,6 +943,29 @@ async function runOrigin(args) {
     say(`確かめが通りました(Claude Code ${version})`);
     return 0;
   }
+  if (sub === 'bind') {
+    // warifuri origin bind <task id> <conversation id> [--force]
+    const [taskId, sessionId] = positionals;
+    const v = cfg.values;
+    const key = readKey(v.WARIFURI_DEVICE_KEY_FILE);
+    if (!taskId || !sessionId) return usage('origin bind takes <task id> <conversation id> [--force]');
+    if (!v.WARIFURI_SERVER_URL || !key) {
+      process.stderr.write('warifuri: origin bind: サーバーの URL かデバイスの鍵がありません(warifuri connect)\n');
+      return 1;
+    }
+    try {
+      const out = await origin.bindByHand({ home, api: origin.serverApi({ url: v.WARIFURI_SERVER_URL, key }), taskId, sessionId, force: values.force === true });
+      if (out.problem) {
+        process.stderr.write(`warifuri: origin bind: ${out.problem}\n`);
+        return 1;
+      }
+      say(out.bound ? `タスク ${taskId} を会話 ${sessionId} に結びました${out.replaced ? `(前の会話 ${out.replaced.join(', ')} と置き換え)` : ''}` : `タスク ${taskId} は、もうこの会話に結ばれています`);
+      return 0;
+    } catch (err) {
+      process.stderr.write(`warifuri: origin bind: ${err.message}\n`);
+      return 1;
+    }
+  }
   if (sub === 'run') {
     if (cfg.problems.length) {
       process.stderr.write(`warifuri: origin run: ${cfg.problems.join(' / ')}\n`);
@@ -963,7 +988,7 @@ async function runOrigin(args) {
       return 1;
     }
   }
-  return usage('origin takes run, check, status, on, off or plist');
+  return usage('origin takes run, check, status, on, off, plist or bind');
 }
 
 function main(argv) {

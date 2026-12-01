@@ -1927,6 +1927,9 @@ function apiRouter(ledger, limit, secretaryRuns = () => false, home = null) {
     }
   };
   router.post('/origin/bind', json, (req, res) => send(res, () => ledger.origin.bind({ task_id: req.body?.task_id, session_id: req.body?.session_id, cwd: req.body?.cwd }, writerOf(req))));
+  router.post('/origin/bind-by-hand', json, (req, res) => send(res, () => ledger.origin.bindByHand({
+    task_id: req.body?.task_id, session_id: req.body?.session_id, cwd: req.body?.cwd, force: req.body?.force === true,
+  }, writerOf(req))));
   router.get('/origin/queue', (req, res) => {
     ledger.origin.purge();
     res.json({ asks: ledger.origin.queue(req.device) });
