@@ -121,7 +121,7 @@ test('scope: a guest lists only the read tools and the writes it may make', asyn
   const { connect } = await start(t);
   const muse = await connect('muse');
   const names = (await muse.listTools()).tools.map((x) => x.name).sort();
-  assert.deepEqual(names, ['ask_secretary', 'board', 'context', 'flow', 'free_time', 'get', 'note', 'people', 'prep', 'prep_candidates', 'schedule', 'search', 'timetable', 'workable', 'checks'].sort());
+  assert.deepEqual(names, ['ask_secretary', 'board', 'context', 'flow', 'free_time', 'get', 'note', 'people', 'prep', 'prep_candidates', 'schedule', 'search', 'timetable', 'workable', 'checks', 'for_me'].sort());
 });
 
 test('scope: write [] leaves a read-only guest; profiles keeps out the others', async (t) => {

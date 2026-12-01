@@ -12,7 +12,7 @@
 
 import { seesProfile, hides, writesProfile } from '../ledger/scope.mjs';
 
-export const GUEST_READ_TOOLS = ['board', 'get', 'search', 'flow', 'schedule', 'free_time', 'timetable', 'people', 'context', 'prep_candidates', 'workable', 'checks'];
+export const GUEST_READ_TOOLS = ['board', 'get', 'search', 'flow', 'schedule', 'free_time', 'timetable', 'people', 'context', 'prep_candidates', 'workable', 'checks', 'for_me'];
 
 // Whether the scope may write 下調べ to (and be offered) a task of this profile. With
 // write_profiles set, as writesProfile says; otherwise a profile it sees, with the details not
@@ -124,6 +124,20 @@ const GUARDS = {
         return { ...out, tasks: [], notice: 'この鍵には、書いてよいプロフィール(write_profiles)が決まっていないので、取ってよい仕事はありません' };
       }
       return { ...out, tasks: out.tasks.filter((t) => writesProfile(scope, t.profile ?? null)) };
+    },
+  },
+  for_me: {
+    after: (ledger, scope, out) => {
+      // The tasks, the missed ones and the checks are narrowed as workable and checks narrow
+      // them; the notice is made again from what is left, so it names no task the key may not see.
+      const narrowed = GUARDS.workable.after(ledger, scope, { tasks: out.workable });
+      const ids = new Set(narrowed.tasks.map((t) => t.id));
+      const missed = out.missed.filter((id) => ids.has(id));
+      const checks = GUARDS.checks.after(ledger, scope, { checks: out.checks.items }).checks;
+      const { notice: _dropped, ...rest } = out;
+      const notice = narrowed.notice ?? (missed.length ? `前回の見回りからある、取ってよいタスクに手が付いていません: ${missed.join(', ')}。取るか、取らない理由を本人に伝えてください` : undefined);
+      // The checks' counts are of all profiles; a key that does not see them all gets the count of what it sees.
+      return { ...rest, workable: narrowed.tasks, missed, checks: { open: checks.length, by_repo: {}, items: checks }, ...(notice ? { notice } : {}) };
     },
   },
   start: {
