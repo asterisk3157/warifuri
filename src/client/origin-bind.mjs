@@ -1,4 +1,4 @@
-// Binding a task to the conversation that started it (元の会話への質問, 原則26), part of the Stop
+// Binding a task to the conversation that started or made it (元の会話への質問, 原則26), part of the Stop
 // hook (`warifuri hook stop`). At the end of each turn, the hook reads what the conversation
 // added to its transcript since it last looked, finds warifuri's start that went through
 // (mcp__<warifuri>__start, with a tool result that is not an error), and tells the server
@@ -23,10 +23,11 @@ export const BIND_STATE_FILE = 'origin-bind.json';
 const READ_MAX = 8 * 1024 * 1024;
 const KEEP_MAX = 300;
 
-const START = /^mcp__(.+)__start$/;
-const isStart = (name) => {
+const START = /^mcp__(.+)__(start|create_task)$/;
+// warifuri's start or create_task: 'start', 'create_task' or null.
+const startKind = (name) => {
   const m = typeof name === 'string' ? START.exec(name) : null;
-  return Boolean(m && /warifuri/i.test(m[1]));
+  return m && /warifuri/i.test(m[1]) ? m[2] : null;
 };
 
 // The task ids of the starts that went through in the lines given.
@@ -44,11 +45,20 @@ export function startsIn(lines) {
     const content = d?.message?.content;
     if (!Array.isArray(content)) continue;
     for (const c of content) {
-      if (d.type === 'assistant' && c?.type === 'tool_use' && isStart(c.name) && typeof c.input?.task_id === 'string') asked.set(c.id, c.input.task_id);
+      const kind = d.type === 'assistant' && c?.type === 'tool_use' ? startKind(c.name) : null;
+      if (kind === 'start' && typeof c.input?.task_id === 'string') asked.set(c.id, c.input.task_id);
+      // A task made here is bound too, so the conversation that made it for an AI outside is asked.
+      if (kind === 'create_task') asked.set(c.id, null);
       if (d.type === 'user' && c?.type === 'tool_result' && asked.has(c.tool_use_id) && c.is_error !== true) {
         const text = Array.isArray(c.content) ? c.content.map((x) => x?.text ?? '').join('') : String(c.content ?? '');
-        // warifuri answers a refusal as text too; a start that went through returns the task.
-        if (text.includes('"hold"')) done.push(asked.get(c.tool_use_id));
+        // warifuri answers a refusal as text too; a start that went through returns the task,
+        // and a create_task that went through returns the new task's id.
+        const taskId = asked.get(c.tool_use_id);
+        if (taskId && text.includes('"hold"')) done.push(taskId);
+        if (taskId === null) {
+          const m = /"id"\s*:\s*"(t_[0-9]{14}_[a-z0-9]{6})"/.exec(text);
+          if (m && text.includes('"hold"')) done.push(m[1]);
+        }
       }
     }
   }

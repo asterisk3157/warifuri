@@ -81,7 +81,7 @@ const GOAL_COLUMNS = [
 const TASK_COLUMNS = [
   'id', 'title', 'body', 'done_when', 'goal_id', 'state', 'mode', 'load', 'estimate_min', 'due', 'due_provisional',
   'place_id', 'waiting_on', 'waiting_for', 'result', 'reason', 'defer_until', 'next', 'delegated', 'review',
-  'created_at', 'updated_at', 'closed_at', 'only_at', 'priority', 'prep_wanted_at', 'cloud_ok', 'unverified',
+  'created_at', 'updated_at', 'closed_at', 'only_at', 'priority', 'prep_wanted_at', 'cloud_ok', 'unverified', 'no_handoff',
 ];
 const HABIT_COLUMNS = ['id', 'title', 'rule', 'duration_min', 'goal_id', 'active', 'created_at', 'updated_at'];
 const PLACE_COLUMNS = ['id', 'name', 'profile', 'created_at', 'updated_at'];
@@ -95,14 +95,17 @@ const BOOKING_FIELDS = ['id', 'title', 'kind', 'task_id', 'habit_id', 'starts_at
 const GOAL_EDITABLE = ['title', 'outcome', 'due', 'due_provisional', 'mode', 'human_led', 'profile'];
 const TASK_EDITABLE = [
   'title', 'body', 'done_when', 'due', 'due_provisional', 'mode', 'load', 'goal_id', 'estimate_min', 'place_id',
-  'next', 'delegated', 'only_at', 'priority', 'cloud_ok',
+  'next', 'delegated', 'only_at', 'priority', 'cloud_ok', 'no_handoff',
 ];
 const HABIT_EDITABLE = ['title', 'rule', 'duration_min', 'goal_id', 'active'];
-const FLAG_FIELDS = ['due_provisional', 'human_led', 'active', 'delegated', 'cloud_ok', 'unverified'];
+const FLAG_FIELDS = ['due_provisional', 'human_led', 'active', 'delegated', 'cloud_ok', 'unverified', 'no_handoff'];
 const REPORT_COLUMNS = ['id', 'kind', 'title', 'body', 'device', 'created_at'];
-const CHECK_COLUMNS = ['id', 'kind', 'title', 'body', 'url', 'task_id', 'profile', 'device', 'actor', 'state', 'note', 'decided_at', 'decided_by', 'created_at', 'unsuited'];
+const CHECK_COLUMNS = ['id', 'kind', 'title', 'body', 'url', 'task_id', 'profile', 'device', 'actor', 'state', 'note', 'decided_at', 'decided_by', 'created_at', 'unsuited', 'assumed'];
 // Why a task an AI outside closed was not work for it (decide_check unsuited).
 export const UNSUITED_KINDS = ['context_local', 'needs_person', 'local_tools', 'other'];
+// At most this many lines of what an AI outside decided by itself, each this long.
+export const ASSUMED_MAX = 10;
+export const ASSUMED_CHARS = 200;
 const UNSUITED_NEXT = {
   context_local: 'Muse に向いていなかった: 文脈が手元にしかない。手元で進める',
   needs_person: 'Muse に向いていなかった: ユーザーの判断が要る。手元で進める',
@@ -460,7 +463,7 @@ export function openLedger(path, options = {}) {
       estimate_min: input.estimate_min ?? null, due: input.due ?? null, due_provisional: input.due_provisional ?? 0,
       place_id: input.place_id ?? null, next: input.next ?? null, delegated: input.delegated ?? 0,
       only_at: input.only_at ?? null, priority: input.priority ?? null, cloud_ok: input.cloud_ok ?? 0,
-      unverified: input.unverified ?? 0,
+      unverified: input.unverified ?? 0, no_handoff: input.no_handoff ?? 0,
       created_at: t, updated_at: t,
     };
     row = applyState(row, state, extra, t);
@@ -760,11 +763,25 @@ export function openLedger(path, options = {}) {
   // not sent), outside (a task made from text that came from outside, 原則19), other. title is
   // required; url says where to look; task_id ties it to a task, whose profile it takes
   // (otherwise profile as given).
-  const checkView = (r) => (r ? { ...r } : null);
+  const checkView = (r) => {
+    if (!r) return null;
+    let assumed = null;
+    try {
+      assumed = r.assumed ? JSON.parse(r.assumed) : null;
+    } catch {
+      assumed = null;
+    }
+    return { ...r, assumed };
+  };
   function addCheck(fields, opts) {
     const w = requireWriter(opts);
     const input = fields ?? {};
-    const problems = unknownFields(input, ['kind', 'title', 'body', 'url', 'task_id', 'profile']);
+    const problems = unknownFields(input, ['kind', 'title', 'body', 'url', 'task_id', 'profile', 'assumed']);
+    // What an AI outside decided by itself (close's assumed): short lines, kept apart from its result.
+    const assumed = input.assumed === undefined || input.assumed === null ? null : input.assumed;
+    if (assumed !== null && !(Array.isArray(assumed) && assumed.length <= ASSUMED_MAX && assumed.every((a) => typeof a === 'string' && a.trim() !== '' && [...a].length <= ASSUMED_CHARS))) {
+      problems.push(`自分で決めたこと(assumed)は、${ASSUMED_CHARS} 文字までの文の一覧で、${ASSUMED_MAX} 件までです`);
+    }
     if (!CHECK_KINDS.includes(input.kind)) problems.push(`確認待ちの種類(kind)は ${CHECK_KINDS.join(', ')} のどれかです`);
     if (typeof input.title !== 'string' || input.title.trim() === '') problems.push('確認待ちには題(title)が要ります');
     for (const f of ['body', 'url', 'profile']) {
@@ -777,6 +794,7 @@ export function openLedger(path, options = {}) {
       id: chooseId('check', undefined, problems), kind: input.kind, title: input.title.trim(), body: blank(input.body) ? null : input.body.trim(),
       url: blank(input.url) ? null : input.url.trim(), task_id: task?.id ?? null, profile: task ? task.profile : (blank(input.profile) ? null : input.profile),
       device: w.device ?? null, actor: w.actor, state: 'open', created_at: nowIso(),
+      assumed: assumed === null ? null : JSON.stringify(assumed.map((a) => a.trim())),
     };
     return transaction(() => {
       insert('checks', CHECK_COLUMNS, row);
@@ -828,6 +846,8 @@ export function openLedger(path, options = {}) {
     // An answer from a task's conversation goes to an AI outside only on the person's own word,
     // given on the Web screens (原則26).
     if (c.kind === 'origin' && w.actor !== 'web') problems.push('元の会話の答えは、ユーザーが Web の確認待ちの画面で決めます');
+    // So is the start of a task from outside (原則19): a conversation may only discard it.
+    if (c.kind === 'outside' && decision === 'ok' && w.actor !== 'web') problems.push('外から来たタスクに着手してよいかは、ユーザーが Web の確認待ちの画面で決めます(手元からは、戻してタスクを破棄することだけができます)');
     if (problems.length) throw new LedgerError(problems);
     const line = blank(note) ? null : note.trim();
     return transaction(() => {
@@ -894,7 +914,7 @@ export function openLedger(path, options = {}) {
     const fresh = here.filter((c) => !told.has(c.id));
     const items = fresh.filter((c) => c.kind !== 'origin' && (c.kind === 'closed' || isGuest(c.device))).map((c) => {
       const t = getTaskRow(c.task_id);
-      return { check_id: c.id, kind: c.kind, task_id: t.id, title: madeByGuest(t.id) ? null : t.title, state: t.state };
+      return { check_id: c.id, kind: c.kind, task_id: t.id, title: madeByGuest(t.id) ? null : t.title, state: t.state, assumed: c.assumed?.length ?? 0 };
     });
     const origin = fresh.filter((c) => c.kind === 'origin');
     const shown = items.slice(0, limit);
@@ -908,6 +928,10 @@ export function openLedger(path, options = {}) {
     }
     return { items: shown, more: items.length - shown.length, origin: origin.length };
   }
+
+  // The open checks that some conversation was told of (check_deliveries): those are answered
+  // there, in the person's own conversation.
+  const deliveredChecks = () => new Set(all("SELECT DISTINCT d.check_id FROM check_deliveries d JOIN checks c ON c.id = d.check_id WHERE c.state = 'open'").map((r) => r.check_id));
 
   // The latest tasks the person said were not work for an AI outside, newest first: the task's
   // id, title, profile and why. Who sees them is narrowed by the caller (a guest: only its
@@ -1597,7 +1621,7 @@ export function openLedger(path, options = {}) {
   // (made, 下調べ and their ratings, which are shown on their own).
   const FIELD_WORDS = {
     title: '題', body: '説明', done_when: '完了の条件', due: '期限', due_provisional: '期限の仮', mode: 'やる人', load: '重さ',
-    goal_id: 'ゴール', estimate_min: '見積もり', place_id: '作業フォルダ', delegated: '任せる印', only_at: '場所', priority: '優先順', cloud_ok: 'クラウドでできる印',
+    goal_id: 'ゴール', estimate_min: '見積もり', place_id: '作業フォルダ', delegated: '任せる印', only_at: '場所', priority: '優先順', cloud_ok: 'クラウドでできる印', no_handoff: '引き継ぎ不要の印',
   };
   function recordLine(r) {
     const c = r.changes ?? {};
@@ -3017,6 +3041,7 @@ export function openLedger(path, options = {}) {
     checkCounts,
     decideCheck,
     checkNotices,
+    deliveredChecks,
     unsuitedExamples,
     madeByGuest,
     createHabit,

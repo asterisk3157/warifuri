@@ -19,7 +19,7 @@
 //
 // `ctx` is what openLedger shares with this module.
 
-import { randomInt } from 'node:crypto';
+import { createHash, randomInt } from 'node:crypto';
 import { writesProfile } from './scope.mjs';
 
 export const QUESTION_MAX = 1000;
@@ -34,6 +34,36 @@ export const RUNNING_MINUTES = 30;
 export const PURGE_DAYS = 30;
 // A start the device's stop hook may still bind, this long after.
 export const BIND_HOURS = 48;
+
+// 引き継ぎ書 (handoff): before an AI outside starts a task, the ledger asks the task's
+// conversation for what was decided there, in fixed words of its own (never the AI's). A
+// handoff is used only by the asker it was made for, while the task still says what it said
+// and the same conversation is bound, and for HANDOFF_FRESH_HOURS after it came. At most
+// HANDOFF_PER_TASK_DAY requests a day for a task.
+export const HANDOFF_FRESH_HOURS = 72;
+export const HANDOFF_PER_TASK_DAY = 2;
+// The headings a handoff is written under; an answer without them is held for the person.
+export const HANDOFF_HEADINGS = ['決めたこと', 'まだ決めていないこと', '守ること', '直前の流れ'];
+// Why a handoff did not come, and whether a new request may be put (a passing failure).
+const PASSING_FAILS = ['auth', 'quota', 'timeout', 'error', 'expired', 'stalled'];
+
+export function handoffQuestion(task) {
+  return [
+    `タスク「${task.title}」(${task.id})を、外の AI に任せます。外の AI はこの会話を読めません。`,
+    'この会話で決めたことのうち、このタスクに関係するものだけを、次の4つの見出しで短く書いてください。',
+    ...HANDOFF_HEADINGS.map((h, i) => `${i + 1}. ${h}${h === 'まだ決めていないこと' ? '(外の AI が勝手に決めてはいけない点)' : ''}`),
+    '関係する話がこの会話にない見出しには「なし」と書きます。',
+  ].join('\n');
+}
+
+// Whether a handoff answer is written under the headings.
+export const handoffShaped = (text) => HANDOFF_HEADINGS.every((h) => String(text ?? '').includes(h));
+
+// What the task says, and which conversation it is bound to, as a short fingerprint.
+export function taskVersion(task, sessionId) {
+  const said = [task.title, task.body ?? null, task.done_when ?? null, task.goal_id ?? null, task.mode, sessionId ?? null];
+  return createHash('sha256').update(JSON.stringify(said)).digest('hex').slice(0, 16);
+}
 
 // Why a device would not answer (refused) or could not (failed), as the person and the asker
 // read it. The detail the device sends goes to the person only.
@@ -103,7 +133,7 @@ export function originStore({ one, all, transaction, record, now, LedgerError, r
   }
 
   // Binds the conversation that started the task on this device, as the device's stop hook read
-  // it from the conversation. The device must hold the task, or have started it lately.
+  // it from the conversation. The device must hold the task, or have started or made it lately.
   function bind({ task_id: taskId, session_id: sessionId, cwd = null }, opts) {
     const w = requireWriter(opts);
     if (!w.device) throw new LedgerError(['会話を結びつけるのは、デバイスの鍵だけです']);
@@ -114,10 +144,10 @@ export function originStore({ one, all, transaction, record, now, LedgerError, r
     if (problems.length) throw new LedgerError(problems);
     const holds = one('SELECT 1 FROM holds WHERE task_id = ? AND device = ?', taskId, w.device);
     const started = one(
-      "SELECT 1 FROM records WHERE entity = 'task' AND entity_id = ? AND device = ? AND action IN ('start', 'move') AND at >= ?",
+      "SELECT 1 FROM records WHERE entity = 'task' AND entity_id = ? AND device = ? AND action IN ('start', 'move', 'create') AND at >= ?",
       taskId, w.device, ago(BIND_HOURS * 3600_000),
     );
-    if (!holds && !started) throw new LedgerError([`デバイス ${w.device} は、タスク ${taskId} を持っていないか、最近は持っていません`]);
+    if (!holds && !started) throw new LedgerError([`デバイス ${w.device} は、タスク ${taskId} を持っていないか、最近は持っても作ってもいません`]);
     const c = typeof cwd === 'string' && cwd.startsWith('/') ? cwd.slice(0, 1000) : null;
     return transaction(() => {
       const added = one(
@@ -179,6 +209,90 @@ export function originStore({ one, all, transaction, record, now, LedgerError, r
     return null;
   }
 
+  // Where the handoff of the task for the asker stands:
+  //   { state: 'ready', id, text, at }     a handoff to work from
+  //   { state: 'not_needed' }              the person's side said the task needs none
+  //   { state: 'no_origin' }               no conversation is bound to the task (yet)
+  //   { state: 'waiting', id, for }        asked; for: 'device' (the answerer) or 'person' (held)
+  //   { state: 'stopped', id, why }        it will not come for this version of the task
+  //   { state: 'none' }                    none asked for this version of the task yet
+  function handoffFor(taskId, asker) {
+    const task = getTaskRow(taskId);
+    if (!task) return { state: 'none' };
+    if (task.no_handoff === 1) return { state: 'not_needed' };
+    const bound = sessionsOf(taskId)[0];
+    if (!bound) return { state: 'no_origin' };
+    const version = taskVersion(task, bound.session_id);
+    const last = one("SELECT * FROM origin_asks WHERE task_id = ? AND asker = ? AND kind = 'handoff' ORDER BY created_at DESC, id DESC LIMIT 1", taskId, asker);
+    if (!last || last.task_version !== version) return { state: 'none' };
+    if (last.state === 'queued' || last.state === 'running') return { state: 'waiting', id: last.id, for: 'device' };
+    if (last.state === 'answered') return { state: 'waiting', id: last.id, for: 'person' };
+    if (last.state === 'ok') {
+      if (last.answer === null || last.answered_at < ago(HANDOFF_FRESH_HOURS * 3600_000)) return { state: 'none' };
+      return { state: 'ready', id: last.id, text: last.answer, at: last.answered_at };
+    }
+    if (last.state === 'failed' && PASSING_FAILS.includes(last.reason)) return { state: 'none', after_fail: last.reason };
+    const why = last.state === 'returned' ? 'ユーザーが、この引き継ぎ書を渡さないと決めました'
+      : (last.state === 'refused' ? REFUSE_KINDS : FAIL_KINDS)[last.reason] ?? FAIL_KINDS.error;
+    return { state: 'stopped', id: last.id, why };
+  }
+
+  // Asks the task's conversation for a handoff, for the asker (the ledger writes the request).
+  // The caller has checked that the asker may hold the task otherwise.
+  function requestHandoff(taskId, opts) {
+    const w = requireWriter(opts);
+    const task = getTaskRow(taskId);
+    const why = refusal(w.device, task);
+    if (why) throw new LedgerError([why]);
+    const bound = sessionsOf(taskId)[0];
+    if (!bound) throw new LedgerError([`タスク ${taskId} を始めた会話が分かりません`]);
+    const open = one("SELECT id, kind FROM origin_asks WHERE task_id = ? AND state IN ('queued','running','answered')", taskId);
+    if (open) return { id: open.id, created: false, kind: open.kind };
+    const day = ago(24 * 3600_000);
+    if (one("SELECT COUNT(*) AS n FROM origin_asks WHERE task_id = ? AND kind = 'handoff' AND created_at >= ?", taskId, day).n >= HANDOFF_PER_TASK_DAY) {
+      throw new LedgerError([`1つのタスクの引き継ぎ書は、1日 ${HANDOFF_PER_TASK_DAY} 件までです`]);
+    }
+    if (one('SELECT COUNT(*) AS n FROM origin_asks WHERE asker = ? AND created_at >= ?', w.device, day).n >= ASKS_PER_DAY) {
+      throw new LedgerError([`元の会話への質問と引き継ぎ書は、合わせて1日 ${ASKS_PER_DAY} 件までです`]);
+    }
+    const id = newId();
+    const q = handoffQuestion(task);
+    return transaction(() => {
+      one(
+        "INSERT INTO origin_asks (id, task_id, device, session_id, asker, actor, question, state, created_at, kind, task_version) VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', ?, 'handoff', ?) RETURNING 1",
+        id, taskId, bound.device, bound.session_id, w.device, w.actor, q, iso(), taskVersion(task, bound.session_id),
+      );
+      record(w, 'origin', id, 'handoff', { task_id: { before: null, after: taskId }, device: { before: null, after: bound.device } });
+      return { id, created: true, kind: 'handoff' };
+    });
+  }
+
+  // Whether the asker may start the task now, as far as the handoff goes: { ok, handoff } or
+  // { ok: false, state, text }. Asks for a handoff when none is there for this version.
+  function handoffGate(taskId, opts) {
+    const w = requireWriter(opts);
+    let h = handoffFor(taskId, w.device);
+    if (h.state === 'ready') return { ok: true, handoff: { id: h.id, text: h.text, at: h.at } };
+    if (h.state === 'not_needed') return { ok: true, handoff: null };
+    if (h.state === 'no_origin') {
+      return { ok: false, state: 'no_origin', text: `handoff_no_origin: タスク ${taskId} を始めた会話がまだ分かりません。引き継ぎ書が取れないので、取らずに残します(手元で会話と結ばれるか、引き継ぎ不要の印が付けば取れます)` };
+    }
+    if (h.state === 'stopped') return { ok: false, state: 'stopped', text: `handoff_stopped: タスク ${taskId} の引き継ぎ書を受け取れませんでした(${h.why})。取らずに残します` };
+    if (h.state === 'none') {
+      let made;
+      try {
+        made = requestHandoff(taskId, w);
+      } catch (err) {
+        if (err instanceof LedgerError) return { ok: false, state: 'limit', text: `handoff_limit: ${err.problems.join(' ')}。取らずに残します` };
+        throw err;
+      }
+      if (made.kind !== 'handoff') return { ok: false, state: 'busy', text: `handoff_busy: タスク ${taskId} には答えを待っている質問 ${made.id} があります。答えが出てから、もう一度 start します` };
+      h = { state: 'waiting', id: made.id, for: 'device' };
+    }
+    const where = h.for === 'person' ? 'ユーザーの確認を待っています' : '元の会話の答えを待っています';
+    return { ok: false, state: 'waiting', id: h.id, text: `handoff_waiting: タスク ${taskId} の引き継ぎ書を頼みました(${h.id}、${where})。持たずに次へ進み、for_me の handoff_ready に出てから、もう一度 start します` };
+  }
+
   // An AI outside (or an agent) puts a question to the conversation that started the task.
   function ask({ task_id: taskId, question }, opts) {
     const w = requireWriter(opts);
@@ -199,7 +313,7 @@ export function originStore({ one, all, transaction, record, now, LedgerError, r
     if (one('SELECT COUNT(*) AS n FROM origin_asks WHERE asker = ? AND created_at >= ?', w.device, day).n >= ASKS_PER_DAY) {
       throw new LedgerError([`元の会話への質問は、1日 ${ASKS_PER_DAY} 件までです`]);
     }
-    if (one('SELECT COUNT(*) AS n FROM origin_asks WHERE task_id = ? AND created_at >= ?', taskId, day).n >= ASKS_PER_TASK_DAY) {
+    if (one("SELECT COUNT(*) AS n FROM origin_asks WHERE task_id = ? AND kind = 'question' AND created_at >= ?", taskId, day).n >= ASKS_PER_TASK_DAY) {
       throw new LedgerError([`1つのタスクに聞けるのは、1日 ${ASKS_PER_TASK_DAY} 件までです`]);
     }
     const row = {
@@ -298,7 +412,7 @@ export function originStore({ one, all, transaction, record, now, LedgerError, r
       }
       run("UPDATE origin_asks SET state = 'running', claimed_at = ? WHERE id = ?", iso(), id);
       record(w, 'origin', id, 'claim', { state: { before: 'queued', after: 'running' } });
-      return { id, state: 'running', task_id: a.task_id, task_title: task.title, profile: task.profile, session_id: a.session_id, question: a.question };
+      return { id, state: 'running', kind: a.kind, task_id: a.task_id, task_title: task.title, profile: task.profile, session_id: a.session_id, question: a.question };
     });
   }
 
@@ -322,6 +436,7 @@ export function originStore({ one, all, transaction, record, now, LedgerError, r
       }
       const u = usage && typeof usage === 'object' ? JSON.stringify(usage).slice(0, 1000) : null;
       const found = ledgerFlags(t);
+      if (a.kind === 'handoff' && !handoffShaped(t)) found.push(`引き継ぎ書の見出し(${HANDOFF_HEADINGS.join('、')})がそろっていません`);
       const held = (typeof hold === 'boolean' ? hold : flags.length > 0) || found.length > 0;
       const allFlags = [...flags, ...found].slice(0, 20);
       if (!held) {
@@ -330,7 +445,7 @@ export function originStore({ one, all, transaction, record, now, LedgerError, r
         record(w, 'origin', id, 'answer', { state: { before: 'running', after: 'ok' }, answer_chars: { before: null, after: [...t].length }, auto: { before: null, after: true } });
         return { id, state: 'ok' };
       }
-      const check = addCheck({ kind: 'origin', title: `元の会話の答え: ${taskTitle(a.task_id)}`, task_id: a.task_id, url: `warifuri:${id}` }, w);
+      const check = addCheck({ kind: 'origin', title: `${a.kind === 'handoff' ? '引き継ぎ書' : '元の会話の答え'}: ${taskTitle(a.task_id)}`, task_id: a.task_id, url: `warifuri:${id}` }, w);
       flags = allFlags;
       run("UPDATE origin_asks SET state = 'answered', answer = ?, flags = ?, usage = ?, check_id = ?, answered_at = ? WHERE id = ?", t, JSON.stringify(flags.slice(0, 20)), u, check.id, iso(), id);
       record(w, 'origin', id, 'answer', { state: { before: 'running', after: 'answered' }, answer_chars: { before: null, after: [...t].length }, flags: { before: null, after: flags.length } });
@@ -378,6 +493,7 @@ export function originStore({ one, all, transaction, record, now, LedgerError, r
       asker, since,
     ).map((a) => ({
       id: a.id,
+      kind: a.kind,
       task_id: a.task_id,
       state: a.state === 'answered' ? 'waiting_for_person' : a.state,
       question: a.question,
@@ -392,5 +508,5 @@ export function originStore({ one, all, transaction, record, now, LedgerError, r
   // The questions for the person's screens, newest first: the whole of each.
   const recent = (limit = 50) => all('SELECT * FROM origin_asks ORDER BY created_at DESC, id DESC LIMIT ?', limit).map(view);
 
-  return { recordSession, bind, bindByHand, sessionsOf, ask, queue, claim, answer, fail, decided, expire, purge, forAsker, get: (id) => view(askRow(id)), recent };
+  return { recordSession, bind, bindByHand, sessionsOf, handoffFor, requestHandoff, handoffGate, ask, queue, claim, answer, fail, decided, expire, purge, forAsker, get: (id) => view(askRow(id)), recent };
 }

@@ -29,7 +29,7 @@ function clock(start = Date.parse('2026-11-30T03:00:00Z')) {
 function seed(ledger) {
   const work = ledger.createGoal({ title: '仕事のゴール', mode: 'ai_worker', profile: '仕事' }, H);
   const hobby = ledger.createGoal({ title: '趣味のゴール', mode: 'human_with_ai', outcome: '模型ができている', due: '2026-12-31', profile: '趣味' }, H);
-  const t = (title, fields) => ledger.createTask({ title, mode: 'ai_worker', cloud_ok: true, after: [], ...fields }, H).id;
+  const t = (title, fields) => ledger.createTask({ title, mode: 'ai_worker', cloud_ok: true, no_handoff: true, after: [], ...fields }, H).id;
   const ids = {
     work: t('仕事の調べもの', { goal_id: work.id }),
     hobby: t('模型の塗料を調べる', { goal_id: hobby.id }),
@@ -230,6 +230,8 @@ test('MCP guest start and close: the 下調べ is shown, but a guest is not aske
 test('MCP for_me: a guest reads what it may take, what it missed, its checks and the secretary\'s late replies', async (t) => {
   const { ledger, ids, connect } = await serve(t, MUSE);
   const muse = await connect('muse');
+  // The tasks are made a moment before the first look, so they can be missed after it.
+  await new Promise((r) => setTimeout(r, 5));
   const first = await call(muse, 'for_me');
   assert.equal(first.error, false, first.text);
   assert.deepEqual(first.data.workable.map((x) => x.id), [ids.hobby2, ids.hobby]);
@@ -289,4 +291,33 @@ test('MCP for_me: the secretary\'s notices, narrowed for a guest', async (t) => 
   assert.equal(morning.details_hidden, true);
   assert.deepEqual(birthday.people, [friend]);
   assert.doesNotMatch(JSON.stringify(muse.data.notices), /田中/);
+});
+
+test('MCP guest start: a task made in a conversation is started only with its 引き継ぎ書, which start hands over', async (t) => {
+  const { ledger, ids, connect } = await serve(t, { ...MUSE, write: [...MUSE.write, 'ask_origin'] });
+  const muse = await connect('muse');
+  ledger.update(ids.hobby, { no_handoff: false }, H);
+  const LAP = { actor: 'device-key', device: 'laptop' };
+  ledger.start(ids.hobby, { device: 'laptop' }, LAP);
+  ledger.release(ids.hobby, {}, LAP);
+  ledger.origin.bind({ task_id: ids.hobby, session_id: '11111111-2222-4333-8444-555555555555' }, LAP);
+  const refused = await call(muse, 'start', { task_id: ids.hobby });
+  assert.equal(refused.error, true);
+  assert.match(refused.text, /^handoff_waiting/);
+  assert.equal(ledger.get(ids.hobby).hold, null, 'nothing is held while it waits');
+  const before = await call(muse, 'for_me');
+  assert.equal(before.data.workable.find((x) => x.id === ids.hobby).handoff, 'waiting');
+  assert.deepEqual(before.data.handoff_ready, []);
+  const id = /\((o_\S+?)、/.exec(refused.text)[1];
+  ledger.origin.claim(id, LAP);
+  const text = '## 決めたこと\n- 3行\n## まだ決めていないこと\n- 色\n## 守ること\n- なし\n## 直前の流れ\n- 下書きまで';
+  ledger.origin.answer(id, { answer: text, hold: false }, LAP);
+  const after = await call(muse, 'for_me', { since: before.data.now });
+  assert.deepEqual(after.data.handoff_ready, [ids.hobby]);
+  assert.ok(!after.data.missed.includes(ids.hobby) || after.data.workable.find((x) => x.id === ids.hobby).handoff === 'ready');
+  assert.ok(after.data.rules.some((r) => r.includes('引き継ぎ書')));
+  const held = await call(muse, 'start', { task_id: ids.hobby });
+  assert.equal(held.error, false, held.text);
+  assert.equal(held.data.handoff.text, text);
+  assert.match(held.data.handoff_notice, /まだ決めていないこと/);
 });

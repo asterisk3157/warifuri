@@ -300,11 +300,26 @@ function devicesSection(st) {
     h('span', { class: 'wf-muted', text: d.created_at ? ymd(new Date(d.created_at)) : '—' }));
   // The machines that use the server, the secretary, and other programs on the server machine.
   const groups = [['device', 'デバイス', 'まだデバイスがありません'], ['secretary', '秘書'], ['server', 'サーバー']];
-  return groups.map(([role, title, empty]) => {
+  return [loginSection(st), ...groups.map(([role, title, empty]) => {
     const list = st.devices.filter((d) => (d.role ?? 'device') === role);
     if (!list.length && !empty) return null;
     return table(title, `${list.length}台`, 'secrets', [role === 'device' ? 'デバイス' : '名前', 'シークレット', 'GitHub ログイン', '登録日'], list.map(row), empty);
-  });
+  })];
+}
+
+// When each device's Claude Code sign-in ends (元の会話に答える機械が送ったもの). Red from 4 days
+// before; the agent's brief and the Mac's notification say so too.
+function loginSection(st) {
+  const logins = st.logins ?? [];
+  if (!logins.length) return null;
+  const now = new Date(st.now);
+  return h('section', { class: 'wf-surface wf-set-login' },
+    h('span', { class: 'wf-muted', text: 'Claude のサインイン' }),
+    ...logins.map((l) => {
+      const end = new Date(l.ends);
+      const days = Math.max(0, Math.floor((end.getTime() - now.getTime()) / 86_400_000));
+      return h('span', { class: days <= 4 ? 'wf-ck-returned' : null, text: `${l.device}: あと ${days} 日(${end.getMonth() + 1}/${end.getDate()} まで)` });
+    }));
 }
 
 function appsSection(st, ctx) {

@@ -437,3 +437,22 @@ test('ledger: an answer with nothing found in it goes to the asker at once; a ke
   assert.equal(screen('/Users/someone/site です').hold, false, 'a shortened home path alone does not hold');
   ledger.close();
 });
+
+test('client and ledger: a task made in a conversation is bound to it, as a started one is', () => {
+  const T = 't_20261201030000_abcdef';
+  const lines = [
+    { type: 'assistant', message: { content: [{ type: 'tool_use', id: 'a', name: 'mcp__warifuri__create_task', input: { title: '紹介文' } }] } },
+    { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'a', content: [{ type: 'text', text: `{"id":"${T}","title":"紹介文","hold":null}` }] }] } },
+    { type: 'assistant', message: { content: [{ type: 'tool_use', id: 'b', name: 'mcp__warifuri__create_task', input: { title: '断られる' } }] } },
+    { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'b', is_error: true, content: `{"id":"t_20261201030000_zzzzzz","hold":null}` }] } },
+  ].map((l) => JSON.stringify(l));
+  assert.deepEqual(startsIn(lines), [T]);
+  const ledger = openLedger(':memory:', { now: clock() });
+  seed(ledger);
+  const goal = ledger.board({}).goals?.find?.((g) => g.profile === '趣味');
+  const made = ledger.createTask({ title: '紹介文', mode: 'ai_worker', cloud_ok: true, after: [], ...(goal ? { goal_id: goal.id } : {}) }, MAC);
+  assert.equal(ledger.origin.bind({ task_id: made.id, session_id: SID }, MAC).bound, true);
+  const other = ledger.createTask({ title: '別の機械が作った', mode: 'ai_worker', after: [] }, H);
+  assert.throws(() => ledger.origin.bind({ task_id: other.id, session_id: SID }, MAC), /作っても/);
+  ledger.close();
+});
