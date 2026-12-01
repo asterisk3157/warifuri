@@ -318,7 +318,7 @@ function loginSection(st) {
     ...logins.map((l) => {
       const end = new Date(l.ends);
       const days = Math.max(0, Math.floor((end.getTime() - now.getTime()) / 86_400_000));
-      return h('span', { class: days <= 4 ? 'wf-ck-returned' : null, text: `${l.device}: あと ${days} 日(${end.getMonth() + 1}/${end.getDate()} まで)` });
+      return h('span', { class: days <= 4 ? 'wf-ck-returned' : null, text: `${l.device}  あと ${days} 日 · ${end.getMonth() + 1}/${end.getDate()} まで` });
     }));
 }
 

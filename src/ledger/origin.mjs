@@ -436,7 +436,7 @@ export function originStore({ one, all, transaction, record, now, LedgerError, r
       }
       const u = usage && typeof usage === 'object' ? JSON.stringify(usage).slice(0, 1000) : null;
       const found = ledgerFlags(t);
-      if (a.kind === 'handoff' && !handoffShaped(t)) found.push(`引き継ぎ書の見出し(${HANDOFF_HEADINGS.join('、')})がそろっていません`);
+      if (a.kind === 'handoff' && !handoffShaped(t)) found.push(`引き継ぎ書の${HANDOFF_HEADINGS.length}つの見出しがそろっていません`);
       const held = (typeof hold === 'boolean' ? hold : flags.length > 0) || found.length > 0;
       const allFlags = [...flags, ...found].slice(0, 20);
       if (!held) {

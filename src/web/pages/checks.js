@@ -24,12 +24,12 @@ const load = async (api) => {
 // The words of the buttons, by kind: [yes, no].
 const WORDS = {
   origin: ['外の AI に渡す', '渡さない'],
-  outside: ['着手してよい', '破棄する'],
+  outside: ['着手を許可する', '破棄する'],
 };
 const KIND = { closed: '外の AI が終えたタスク', pr: 'PR', deploy: 'サーバーへの反映', draft: '下書き', outside: '外の AI が作ったタスク', origin: '元の会話の答え', other: 'その他' };
 // What 戻す does to the task, said under the line.
 const BACK = { closed: 'タスクを開き直します', outside: 'タスクを破棄します' };
-const UNSUITED = [['context_local', '文脈が手元にしかない'], ['needs_person', '自分で決めることだった'], ['local_tools', '手元の道具が要る'], ['other', 'その他']];
+const UNSUITED = [['context_local', '文脈が手元にしかない'], ['needs_person', 'ユーザーの判断が要る'], ['local_tools', '手元の道具が要る'], ['other', 'その他']];
 const isWeb = (url) => /^https?:\/\//.test(url ?? '');
 
 async function answer(c, decision, ctx) {
@@ -44,7 +44,7 @@ async function answer(c, decision, ctx) {
     view.back = null;
     view.note = '';
   } catch (err) {
-    view.problem = { id: c.id, text: err.body?.problems?.join(' ') ?? '送れませんでした' };
+    view.problem = { id: c.id, text: err.body?.problems?.join(' ') ?? '送信できませんでした' };
   }
   view.busy = null;
   ctx.refresh();
@@ -52,8 +52,9 @@ async function answer(c, decision, ctx) {
 
 function backForm(c, ctx) {
   const unsuited = view.back.decision === 'unsuited';
+  const no = WORDS[c.kind]?.[1] ?? '戻す';
   const input = h('textarea', {
-    rows: '2', placeholder: unsuited ? 'ひとこと(なくてもよい)' : '理由(なくてもよい)', 'aria-label': '理由', data: { key: `note-${c.id}` },
+    rows: '2', placeholder: unsuited ? 'コメント' : `${no}理由`, 'aria-label': unsuited ? 'コメント' : `${no}理由`, data: { key: `note-${c.id}` },
     oninput: (e) => { view.note = e.target.value; },
   });
   input.value = view.note;
@@ -66,14 +67,13 @@ function backForm(c, ctx) {
         return o;
       }))
     : null;
-  const no = WORDS[c.kind]?.[1] ?? '戻す';
   return h('div', { class: 'wf-ck-back' },
     select,
     input,
     !unsuited && BACK[c.kind] && c.task ? h('p', { class: 'wf-ck-hint', text: BACK[c.kind] }) : null,
-    unsuited ? h('p', { class: 'wf-ck-hint', text: 'タスクを手元に戻し、似たタスクを外の AI が取らないようにします' }) : null,
+    unsuited ? h('p', { class: 'wf-ck-hint', text: 'タスクを手元に戻し、似たタスクは外の AI に渡しません' }) : null,
     h('span', { class: 'wf-ck-acts' },
-      h('button', { type: 'button', class: 'wf-btn-primary', text: unsuited ? '送る' : no, disabled: view.busy === c.id, onclick: () => answer(c, view.back.decision, ctx) }),
+      h('button', { type: 'button', class: 'wf-btn-primary', text: unsuited ? '送信' : no, disabled: view.busy === c.id, onclick: () => answer(c, view.back.decision, ctx) }),
       h('button', { type: 'button', class: 'wf-btn-line', text: 'キャンセル', onclick: () => { view.back = null; view.note = ''; ctx.rerender(); } })));
 }
 
@@ -82,11 +82,9 @@ function originBlock(o) {
   if (o.purged) return h('p', { class: 'wf-ck-hint', text: '保存期間を過ぎたため、本文は削除されました' });
   return h('div', { class: 'wf-ck-origin' },
     // A handoff is asked in the ledger's own fixed words, so only that it was asked is said.
-    o.kind === 'handoff'
-      ? h('span', { class: 'wf-ck-label', text: `${o.asker} が作業の前に引き継ぎ書を頼みました` })
-      : h('span', { class: 'wf-ck-label', text: `${o.asker} の質問` }),
+    o.kind === 'handoff' ? null : h('span', { class: 'wf-ck-label', text: `${o.asker} の質問` }),
     o.kind === 'handoff' ? null : h('p', { class: 'wf-ck-body', text: o.question ?? '' }),
-    o.answer ? h('span', { class: 'wf-ck-label', text: '元の会話の答え' }) : null,
+    o.answer ? h('span', { class: 'wf-ck-label', text: o.kind === 'handoff' ? '元の会話の引き継ぎ書' : '元の会話の答え' }) : null,
     o.answer ? h('p', { class: 'wf-ck-body wf-ck-answer', text: o.answer }) : null,
     (o.flags ?? []).length ? h('span', { class: 'wf-ck-label', text: '止まった理由' }) : null,
     ...(o.flags ?? []).map((f) => h('p', { class: 'wf-ck-hint', text: f })));
@@ -113,14 +111,13 @@ function row(c, data, ctx) {
     writing ? null : h('span', { class: 'wf-ck-acts' },
       h('button', { type: 'button', class: 'wf-btn-primary', text: yes, disabled: busy, data: { key: `ok-${c.id}` }, onclick: () => answer(c, 'ok', ctx) }),
       h('button', { type: 'button', class: 'wf-btn-line', text: no, disabled: busy, data: { key: `back-${c.id}` }, onclick: open('return') }),
-      c.kind === 'closed' && c.task ? h('button', { type: 'button', class: 'wf-btn-line', text: '向いていなかった', disabled: busy, data: { key: `unsuited-${c.id}` }, onclick: open('unsuited') }) : null));
+      c.kind === 'closed' && c.task ? h('button', { type: 'button', class: 'wf-btn-line', text: '外の AI に不向き', disabled: busy, data: { key: `unsuited-${c.id}` }, onclick: open('unsuited') }) : null));
 }
 
-function section(title, hint, list, data, ctx) {
+function section(title, list, data, ctx) {
   if (!list.length) return null;
   return h('section', { class: 'wf-surface' },
     h('div', { class: 'wf-table-head' }, h('h2', { text: `${title} ${list.length}件` })),
-    hint ? h('p', { class: 'wf-ck-hint wf-ck-lead', text: hint }) : null,
     h('ul', { class: 'wf-ck-list' }, ...list.map((c) => row(c, data, ctx))));
 }
 
@@ -128,10 +125,10 @@ function render(data, ctx) {
   const none = !data.gates.length && !data.untold.length;
   return h('div', { class: 'wf-page-scroll', data: { scroll: 'checks' } },
     ctx.head('確認待ち'), ctx.banner(),
-    section('外の AI に渡す前に決めること', '手元の会話からは決められないものです。', data.gates, data, ctx),
-    section('手元の会話に届かなかったもの', '元の会話がないか、閉じられていたものです。', data.untold, data, ctx),
-    none ? h('section', { class: 'wf-surface' }, h('p', { class: 'wf-empty', text: 'いまここで決めることはありません' })) : null,
-    data.elsewhere ? h('p', { class: 'wf-ck-hint wf-ck-elsewhere', text: `ほかの ${data.elsewhere}件は、外の AI が作業した手元の会話で知らせています。その会話で決めます。` }) : null);
+    section('外の AI に任せる前の確認', data.gates, data, ctx),
+    section('手元の会話に届かなかったもの', data.untold, data, ctx),
+    none ? h('section', { class: 'wf-surface' }, h('p', { class: 'wf-empty', text: '確認待ちはありません' })) : null,
+    data.elsewhere ? h('p', { class: 'wf-ck-hint wf-ck-elsewhere', text: `ほか ${data.elsewhere}件は手元の会話で確認します` }) : null);
 }
 
 function skeleton(ctx) {

@@ -1133,7 +1133,6 @@ button.wf-allday-ev { border: none; font: inherit; font-size: 13px; font-weight:
 .wf-ck-done .wf-ck-title { font-weight: 500; color: var(--sub); }
 .wf-ck-state { flex-shrink: 0; font-size: 13px; font-weight: 600; color: var(--sub); }
 .wf-ck-returned { color: var(--red); }
-.wf-ck-lead { padding: 0 20px 10px; }
 .wf-ck-elsewhere { padding: 4px 4px 0; }
 .wf-ck-back select { font: inherit; font-size: 14px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--ink); align-self: flex-start; }
 .wf-set-login { padding: 12px 20px; display: flex; flex-direction: column; gap: 4px; }
