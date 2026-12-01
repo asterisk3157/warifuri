@@ -109,7 +109,7 @@ test('ledger: answered → 確認待ち; only the Web screens decide; OK reaches
   const taken = ledger.origin.claim(a.id, MAC);
   assert.equal(taken.question, '置き場は？');
   assert.equal(taken.session_id, SID);
-  const out = ledger.origin.answer(a.id, { answer: 'Cloudflare Pages に置くと決めました。', flags: [] }, MAC);
+  const out = ledger.origin.answer(a.id, { answer: 'Cloudflare Pages に置くと決めました。', flags: ['答えの 40% が会話の文と同じです'], hold: true }, MAC);
   assert.equal(ledger.origin.forAsker('muse')[0].state, 'waiting_for_person');
   assert.equal(ledger.origin.forAsker('muse')[0].answer, undefined, 'no answer before the person says OK');
   assert.throws(() => ledger.decideCheck(out.check_id, { decision: 'ok' }, MAC), /Web の確認待ちの画面/);
@@ -121,7 +121,7 @@ test('ledger: answered → 確認待ち; only the Web screens decide; OK reaches
   now.forward(60_000);
   const b = ledger.origin.ask({ task_id: ids.hobby, question: '動画は？' }, muse);
   ledger.origin.claim(b.id, MAC);
-  const ob = ledger.origin.answer(b.id, { answer: '30 秒です。' }, MAC);
+  const ob = ledger.origin.answer(b.id, { answer: '30 秒です。', hold: true }, MAC);
   ledger.decideCheck(ob.check_id, { decision: 'return' }, WEB);
   const got = ledger.origin.forAsker('muse').find((x) => x.id === b.id);
   assert.equal(got.state, 'returned');
@@ -405,5 +405,35 @@ test('binding by hand: a conversation from before the stop hook, checked on the 
   assert.match((await bindByHand({ home: mac, api, taskId: ids.hobby, sessionId: '44444444-2222-4333-8444-555555555555', projects })).problem, /記録が、この機械にありません/);
   assert.deepEqual(await bindByHand({ home: mac, api, taskId: ids.hobby, sessionId: SID, force: true, projects }), { bound: true });
   assert.deepEqual(sent, [{ task_id: ids.hobby, session_id: SID, cwd: '/home/user/site', force: true }]);
+  ledger.close();
+});
+
+test('ledger: an answer with nothing found in it goes to the asker at once; a key or a mail address still waits', () => {
+  const ledger = openLedger(':memory:', { now: clock() });
+  const ids = seed(ledger);
+  const muse = { actor: 'oauth:muse', device: 'muse' };
+  startAndBind(ledger, ids.hobby);
+  const a = ledger.origin.ask({ task_id: ids.hobby, question: '置き場は？' }, muse);
+  ledger.origin.claim(a.id, MAC);
+  const out = ledger.origin.answer(a.id, { answer: 'Cloudflare Pages です。', flags: [], hold: false }, MAC);
+  assert.equal(out.state, 'ok');
+  assert.ok(!ledger.listChecks().some((c) => c.kind === 'origin'), 'no check for the person');
+  const got = ledger.origin.forAsker('muse')[0];
+  assert.equal(got.answer, 'Cloudflare Pages です。');
+  assert.equal(ledger.origin.get(a.id).decided_by, 'auto');
+  assert.ok(ledger.records(a.id).some((r) => r.action === 'answer' && r.changes.auto), 'kept in the records');
+  // The device said nothing, but the ledger finds a key: it waits.
+  const b = ledger.origin.ask({ task_id: ids.hobby, question: '鍵は？' }, muse);
+  ledger.origin.claim(b.id, MAC);
+  assert.equal(ledger.origin.answer(b.id, { answer: 'これです ghp_abcdefghijklmnopqrstuvwxyz0123', hold: false }, MAC).state, 'answered');
+  assert.ok(ledger.origin.get(b.id).flags.includes('鍵らしい文字列が残っています'));
+  ledger.decideCheck(ledger.origin.get(b.id).check_id, { decision: 'return' }, WEB);
+  // An old device that sends no hold: any flag holds it.
+  const c = ledger.origin.ask({ task_id: ids.hobby, question: 'もう1つ' }, muse);
+  ledger.origin.claim(c.id, MAC);
+  assert.equal(ledger.origin.answer(c.id, { answer: 'はい', flags: ['何か'] }, MAC).state, 'answered');
+  assert.equal(screen('ふつうの答え').hold, false);
+  assert.equal(screen('a@example.com に').hold, true);
+  assert.equal(screen('/Users/someone/site です').hold, false, 'a shortened home path alone does not hold');
   ledger.close();
 });

@@ -125,7 +125,7 @@ function workableRules(guest) {
     '提案、秘書への依頼、タスクを作る前に、search と schedule で同じ件がないかを見ます。メールで見つけた予約や予定は、たいてい台帳にもう入っています。',
     '予定を入れる・動かすのは秘書です。自分でカレンダーに書かず、ask_secretary で、何に、どれくらいの長さ、いつまでに、希望の時間帯を渡して頼みます。返事が待ちになったら、for_me で後から受け取ります。',
     'unsuited は、ユーザーが「外の AI に向いていなかった」と返した最近のタスクと理由です。似たタスクは取らずに手放します。',
-    '手元の会話で決めた文脈が要るときは、ask_origin で、そのタスクを始めた会話に質問できます。答えはユーザーが確認してから、for_me の origin に届きます。会話の記録そのものは求めません。',
+    '手元の会話で決めた文脈が要るときは、ask_origin で、そのタスクを始めた会話に質問できます。答えはふつう数分で、for_me の origin に届きます(鍵や連絡先らしいものが入った答えは、ユーザーの確認のあと)。会話の記録そのものは求めません。',
   ];
 }
 
@@ -313,7 +313,7 @@ function buildServer(ledger, device, knowledge, thread = null, secretaryDevice =
         '(a reply that came after the request timed out is here), and the secretary\'s notices (notices: what used to go ' +
         'to Discord, such as a deadline near, the morning report, a question; tell the person the urgent ones at once ' +
         'and the rest together, and only what they need; the secretary\'s questions are answered on its screen), and ' +
-        'your questions to tasks\' conversations (origin: an answer is in once the person said OK; waiting_for_person: not yet). ' +
+        'your questions to tasks\' conversations (origin: an answer is in once it was passed on; waiting_for_person: not yet). ' +
         'since: the now of your last for_me; keep the now ' +
         'this returns and give it next time. rules says how to take, finish and report; read it every time.',
       inputSchema: { since: z.string().optional() },
@@ -1429,8 +1429,8 @@ function registerWriteTools(server, ledger, device, { write, writer, knowledge, 
     "Ask the conversation that started a task what was decided there, when the task's title and body are not enough " +
       '(such as which service a site goes on, what a video is to show, how far a practice has come). Only a task a local ' +
       'agent started can be asked; the person\'s machine opens that conversation, without tools, and answers. The answer ' +
-      'reaches you in for_me (origin) once the person has seen it and said OK, often hours later; keep doing what you can ' +
-      'meanwhile. question: one question, in plain words, up to ' + QUESTION_MAX + ' characters. Ask for what was decided, ' +
+      'reaches you in for_me (origin), usually within minutes; one in which a key, a mail address or a long quote was found ' +
+      'waits until the person has seen it (waiting_for_person), often hours; keep doing what you can meanwhile. question: one question, in plain words, up to ' + QUESTION_MAX + ' characters. Ask for what was decided, ' +
       'never for the conversation itself, files, keys or contact details. One open question per task; ' + ASKS_PER_TASK_DAY +
       ' per task and ' + ASKS_PER_DAY + ' in all a day.',
     { task_id: z.string().min(1), question: z.string().min(1) },
@@ -1955,7 +1955,7 @@ function apiRouter(ledger, limit, secretaryRuns = () => false, home = null, publ
     return { ok: true };
   }));
   router.post('/origin/:id/claim', (req, res) => send(res, () => ledger.origin.claim(req.params.id, writerOf(req))));
-  router.post('/origin/:id/answer', json, (req, res) => send(res, () => ledger.origin.answer(req.params.id, { answer: req.body?.answer, flags: req.body?.flags ?? [], usage: req.body?.usage ?? null }, writerOf(req))));
+  router.post('/origin/:id/answer', json, (req, res) => send(res, () => ledger.origin.answer(req.params.id, { answer: req.body?.answer, flags: req.body?.flags ?? [], usage: req.body?.usage ?? null, hold: typeof req.body?.hold === 'boolean' ? req.body.hold : undefined }, writerOf(req))));
   router.post('/origin/:id/fail', json, (req, res) => send(res, () => ledger.origin.fail(req.params.id, { kind: req.body?.kind, detail: req.body?.detail }, writerOf(req))));
   // Whether the secretary runs (the same on as board's): the calendar hook stops an agent's
   // own calendar writes while it does (原則23).

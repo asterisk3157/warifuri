@@ -6,7 +6,9 @@
 //   conversation's own record of a successful start and binds it; it is never guessed from the
 //   newest conversation of a folder.
 // - origin_asks: one question and what came of it. queued → running (the device took it) →
-//   answered (waits in 確認待ち) → ok / returned (the person's word). A question the device
+//   ok at once when nothing was found in the answer (decided by 'auto'), or answered (waits in
+//   確認待ち, when the device or the ledger found a key, a mail address, a cut or a long quote)
+//   → ok / returned (the person's word). A question the device
 //   would not answer is refused; one it could not answer (sign-in, usage, time) is failed.
 //   Both end in 確認待ち too, so the person hears of it. Only an ok answer is given to the asker.
 //
@@ -57,6 +59,19 @@ const ID_CHARS = 'abcdefghijklmnopqrstuvwxyz0123456789';
 const pad = (n) => String(n).padStart(2, '0');
 const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 export const isSessionId = (v) => typeof v === 'string' && SESSION_ID.test(v);
+
+// What the ledger itself looks for in an answer before it goes out without the person: the
+// shapes of keys and mail addresses (the device masks them first; this is the second look).
+const KEY_SHAPES = [
+  /sk-(?:ant-)?[A-Za-z0-9_-]{16,}/, /gh[pousr]_[A-Za-z0-9]{20,}/, /github_pat_[A-Za-z0-9_]{20,}/, /xox[abposr]-[A-Za-z0-9-]{10,}/,
+  /AKIA[0-9A-Z]{16}/, /AIza[0-9A-Za-z_-]{30,}/, /-----BEGIN [A-Z ]*PRIVATE KEY-----/, /eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/,
+];
+export function ledgerFlags(text) {
+  const out = [];
+  if (KEY_SHAPES.some((re) => re.test(text))) out.push('鍵らしい文字列が残っています');
+  if (/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/.test(text)) out.push('メールアドレスが残っています');
+  return out;
+}
 
 export function originStore({ one, all, transaction, record, now, LedgerError, requireWriter, getTaskRow, deviceScope, getDeviceRow, addCheck }) {
   const iso = () => now().toISOString();
@@ -288,7 +303,9 @@ export function originStore({ one, all, transaction, record, now, LedgerError, r
   }
 
   // The device's answer, checked on the device already; it waits in 確認待ち for the person.
-  function answer(id, { answer: text, flags = [], usage = null } = {}, opts) {
+  // An answer the device found nothing in (hold false) and the ledger finds no key or mail
+  // address in goes to the asker at once (ok, decided by 'auto'); the rest waits in 確認待ち.
+  function answer(id, { answer: text, flags = [], usage = null, hold } = {}, opts) {
     const w = requireWriter(opts);
     const a = mine(id, w.device, 'running');
     const problems = [];
@@ -303,8 +320,18 @@ export function originStore({ one, all, transaction, record, now, LedgerError, r
         end(a, 'refused', 'revoked', why, w);
         return { id, state: 'refused' };
       }
-      const check = addCheck({ kind: 'origin', title: `元の会話の答え: ${taskTitle(a.task_id)}`, task_id: a.task_id, url: `warifuri:${id}` }, w);
       const u = usage && typeof usage === 'object' ? JSON.stringify(usage).slice(0, 1000) : null;
+      const found = ledgerFlags(t);
+      const held = (typeof hold === 'boolean' ? hold : flags.length > 0) || found.length > 0;
+      const allFlags = [...flags, ...found].slice(0, 20);
+      if (!held) {
+        const at = iso();
+        run("UPDATE origin_asks SET state = 'ok', answer = ?, flags = ?, usage = ?, answered_at = ?, decided_at = ?, decided_by = 'auto' WHERE id = ?", t, JSON.stringify(allFlags), u, at, at, id);
+        record(w, 'origin', id, 'answer', { state: { before: 'running', after: 'ok' }, answer_chars: { before: null, after: [...t].length }, auto: { before: null, after: true } });
+        return { id, state: 'ok' };
+      }
+      const check = addCheck({ kind: 'origin', title: `元の会話の答え: ${taskTitle(a.task_id)}`, task_id: a.task_id, url: `warifuri:${id}` }, w);
+      flags = allFlags;
       run("UPDATE origin_asks SET state = 'answered', answer = ?, flags = ?, usage = ?, check_id = ?, answered_at = ? WHERE id = ?", t, JSON.stringify(flags.slice(0, 20)), u, check.id, iso(), id);
       record(w, 'origin', id, 'answer', { state: { before: 'running', after: 'answered' }, answer_chars: { before: null, after: [...t].length }, flags: { before: null, after: flags.length } });
       return { id, state: 'answered', check_id: check.id };

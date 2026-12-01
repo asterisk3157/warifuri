@@ -360,28 +360,35 @@ const HOME_PATH = /\/(?:Users|home)\/[^\s/]+/g;
 
 // The answer as it may leave the machine, and what was noticed in it (shown to the person).
 // quoted: the share of the answer's 30-character pieces found as they are in the conversation.
+// hold: whether the answer must wait for the person (a key, a mail address or a phone number
+// was masked, it was cut, or it quotes the conversation at length); a shortened home path does not.
 export function screen(answer, conversation = '') {
   let t = String(answer);
   const flags = [];
+  let hold = false;
   let keys = 0;
   for (const re of KEYS) t = t.replace(re, () => { keys += 1; return '[鍵らしい文字列を伏せた]'; });
-  if (keys) flags.push(`鍵らしい文字列を ${keys} か所伏せました`);
+  if (keys) { flags.push(`鍵らしい文字列を ${keys} か所伏せました`); hold = true; }
   let mails = 0;
   t = t.replace(MAIL, () => { mails += 1; return '[メールアドレスを伏せた]'; });
-  if (mails) flags.push(`メールアドレスを ${mails} か所伏せました`);
+  if (mails) { flags.push(`メールアドレスを ${mails} か所伏せました`); hold = true; }
   let phones = 0;
   t = t.replace(PHONE, () => { phones += 1; return '[電話番号を伏せた]'; });
-  if (phones) flags.push(`電話番号を ${phones} か所伏せました`);
+  if (phones) { flags.push(`電話番号を ${phones} か所伏せました`); hold = true; }
   let homes = 0;
   t = t.replace(HOME_PATH, () => { homes += 1; return '~'; });
   if (homes) flags.push(`ホームフォルダのパスを ${homes} か所短くしました`);
   if ([...t].length > ANSWER_MAX) {
     t = `${[...t].slice(0, ANSWER_MAX - 20).join('')}\n[長いため途中で切りました]`;
     flags.push(`${ANSWER_MAX} 文字を超えたので切りました`);
+    hold = true;
   }
   const q = quoted(t, conversation);
-  if (q >= 0.3) flags.push(`答えの ${Math.round(q * 100)}% が会話の文と同じです`);
-  return { answer: t, flags };
+  if (q >= 0.3) {
+    flags.push(`答えの ${Math.round(q * 100)}% が会話の文と同じです`);
+    hold = true;
+  }
+  return { answer: t, flags, hold };
 }
 
 export function quoted(answer, conversation, size = 30) {
@@ -525,9 +532,12 @@ export async function answerOne(ask, { api, cfg, home, projects, run = runCopy }
   }
   const s = screen(out.answer, conv.text);
   // The conversation is not to change by being asked; a conversation in use may grow meanwhile.
-  if (after.size < before.size) s.flags.push('答えている間に元の会話の記録が短くなりました');
-  await api.answer(ask.id, { answer: s.answer, flags: s.flags, usage: out.usage });
-  return { id: ask.id, state: 'answered', flags: s.flags.length };
+  if (after.size < before.size) {
+    s.flags.push('答えている間に元の会話の記録が短くなりました');
+    s.hold = true;
+  }
+  const sent = await api.answer(ask.id, { answer: s.answer, flags: s.flags, usage: out.usage, hold: s.hold });
+  return { id: ask.id, state: sent?.state ?? 'answered', flags: s.flags.length };
 }
 
 // Once an hour: when Claude Code's sign-in ends. It is kept in the state file (the session-start

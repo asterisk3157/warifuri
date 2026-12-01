@@ -93,13 +93,17 @@ function decidedRow(c, data) {
     h('span', { class: ['wf-ck-state', c.state === 'ok' ? 'wf-ck-ok' : 'wf-ck-returned'], text: c.state === 'ok' ? 'OK' : '差し戻し' }));
 }
 
+// A question as it was asked and what was given back: the answer of one that was passed on
+// (by itself when nothing was found in it), so it can be looked at afterwards.
 function originRow(o, data) {
-  const meta = [o.asker, ORIGIN_STATE[o.state] ?? o.state, ago(o.created_at, new Date(data.now))].join(' · ');
+  const state = o.state === 'ok' && o.auto ? '自動で渡した' : (ORIGIN_STATE[o.state] ?? o.state);
+  const meta = [o.asker, state, ago(o.created_at, new Date(data.now))].join(' · ');
   return h('li', { class: 'wf-ck-row wf-ck-done' },
     h('div', { class: 'wf-ck-main' },
       h('span', { class: 'wf-ck-meta' }, h('span', { text: meta })),
       h('span', { class: 'wf-ck-title', text: o.task_title ?? o.task_id }),
-      o.purged ? null : h('p', { class: 'wf-ck-body', text: o.question ?? '' })));
+      o.purged ? null : h('p', { class: 'wf-ck-body', text: o.question ?? '' }),
+      !o.purged && o.state === 'ok' && o.answer ? h('p', { class: 'wf-ck-body wf-ck-answer', text: o.answer }) : null));
 }
 
 // How many days are left of each device's Claude Code sign-in, shown from LOGIN_SHOW_DAYS before.
