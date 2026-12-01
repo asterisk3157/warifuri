@@ -1126,6 +1126,7 @@ button.wf-allday-ev { border: none; font: inherit; font-size: 13px; font-weight:
 .wf-ck-back { display: flex; flex-direction: column; gap: 8px; margin-top: 6px; }
 .wf-ck-back textarea { font: inherit; font-size: 14px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--ink); resize: vertical; }
 .wf-ck-hint { margin: 0; font-size: 13px; color: var(--sub); }
+.wf-ck-login { padding: 12px 20px; }
 .wf-ck-origin { display: flex; flex-direction: column; gap: 4px; margin-top: 4px; }
 .wf-ck-label { font-size: 12px; font-weight: 600; color: var(--sub); }
 .wf-ck-answer { padding: 8px 10px; border-radius: 6px; background: var(--fill); }

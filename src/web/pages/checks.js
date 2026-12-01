@@ -102,9 +102,25 @@ function originRow(o, data) {
       o.purged ? null : h('p', { class: 'wf-ck-body', text: o.question ?? '' })));
 }
 
+// How many days are left of each device's Claude Code sign-in, shown from LOGIN_SHOW_DAYS before.
+const LOGIN_SHOW_DAYS = 14;
+function loginLines(data) {
+  const now = new Date(data.now);
+  const soon = (data.logins ?? [])
+    .map((l) => ({ ...l, days: Math.max(0, Math.floor((Date.parse(l.ends) - now.getTime()) / 86_400_000)) }))
+    .filter((l) => l.days <= LOGIN_SHOW_DAYS);
+  if (!soon.length) return null;
+  const many = (data.logins ?? []).length > 1;
+  return h('section', { class: 'wf-surface wf-ck-login' }, ...soon.map((l) => {
+    const d = new Date(l.ends);
+    return h('p', { class: ['wf-ck-body', l.days <= 4 ? 'wf-ck-returned' : null], text: `${many ? `${l.device} の ` : ''}Claude のサインインはあと ${l.days} 日(${d.getMonth() + 1}/${d.getDate()} まで)` });
+  }));
+}
+
 function render(data, ctx) {
   return h('div', { class: 'wf-page-scroll', data: { scroll: 'checks' } },
     ctx.head('確認待ち'), ctx.banner(),
+    loginLines(data),
     h('section', { class: 'wf-surface' },
       h('div', { class: 'wf-table-head' }, h('h2', { text: `未確認 ${data.open.length}件` })),
       data.open.length

@@ -22,7 +22,16 @@ export const briefOutput = (text) => JSON.stringify({ hookSpecificOutput: { hook
 
 // The output for one payload: the SessionStart JSON text, or null to say nothing.
 // settings: { url, key, brief ('off' never says anything) }.
-export async function decideBrief(payload, { url, key, brief = 'on' }, { fetchImpl = fetch, timeoutMs = BRIEF_TIMEOUT_MS, env = process.env } = {}) {
+// A line about the Claude Code sign-in, added when few days are left of it (login: { days,
+// ends } from the answerer's state file, origin.mjs), so the person signs in again in time.
+export const LOGIN_SHOW_DAYS = 14;
+export function loginLine(login) {
+  if (!login || typeof login.days !== 'number' || login.days > LOGIN_SHOW_DAYS) return null;
+  const d = login.ends;
+  return `Claude のサインインはあと ${login.days} 日(${d.getMonth() + 1}/${d.getDate()} まで)です。切れる前に claude auth login でサインインし直します。`;
+}
+
+export async function decideBrief(payload, { url, key, brief = 'on', login = null }, { fetchImpl = fetch, timeoutMs = BRIEF_TIMEOUT_MS, env = process.env } = {}) {
   if (brief === 'off' || !url || !key) return null;
   if (!payload || typeof payload !== 'object') return null;
   const cwd = typeof payload.cwd === 'string' && path.isAbsolute(payload.cwd) ? payload.cwd : null;
@@ -40,12 +49,13 @@ export async function decideBrief(payload, { url, key, brief = 'on' }, { fetchIm
       headers: { authorization: `Bearer ${key}` },
       signal: AbortSignal.timeout(timeoutMs),
     });
-    if (res.status !== 200) return null;
-    const body = await res.json();
+    const body = res.status === 200 ? await res.json() : null;
     const text = body && typeof body === 'object' && body.place && typeof body.text === 'string' ? body.text.trim() : '';
-    if (text === '') return null;
-    return briefOutput([...text].slice(0, MAX_CHARS).join(''));
+    const out = [text, loginLine(login)].filter(Boolean).join('\n\n');
+    if (out === '') return null;
+    return briefOutput([...out].slice(0, MAX_CHARS).join(''));
   } catch {
-    return null;
+    const line = loginLine(login);
+    return line ? briefOutput(line) : null;
   }
 }

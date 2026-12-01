@@ -827,12 +827,17 @@ export function createWeb({
     };
   };
   const ORIGIN_RECENT = 20;
+  // When each device's Claude Code sign-in ends, as its answerer last said (warifuri origin).
+  const loginsOut = () => Object.values(ledger.getSettings('origin'))
+    .map((v) => { try { return JSON.parse(v); } catch { return null; } })
+    .filter((v) => v && typeof v.device === 'string' && !Number.isNaN(Date.parse(v.ends)));
   const checksOut = () => {
     const counts = ledger.checkCounts();
     return {
       now: nowIso(), open: ledger.listChecks().map(checkOut), decided: ledger.listChecks({ state: 'decided', limit: CHECKS_DECIDED }).map(checkOut),
       by_repo: counts.by_repo,
       origin: ledger.origin.recent(ORIGIN_RECENT).map(askOut),
+      logins: loginsOut(),
     };
   };
   const withColors = (out) => ({ ...out, colors: profileColors(home, [...new Set([...out.open, ...out.decided].map((c) => c.profile).filter(Boolean))]) });

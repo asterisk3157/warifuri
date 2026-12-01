@@ -15,7 +15,9 @@ import { ASKS_PER_TASK_DAY } from '../src/ledger/origin.mjs';
 import { startsIn, bindStarts } from '../src/client/origin-bind.mjs';
 import {
   promptFor, folderRefusal, screen, initProblem, outcome, runRound, serverApi, inspect, quoted, readConfig, OFF_FILE,
+  lighten, lightChars, checkLogin, loginDaysLeft,
 } from '../src/client/origin.mjs';
+import { decideBrief, loginLine } from '../src/client/brief-hook.mjs';
 
 const H = { actor: 'human' };
 const W = { actor: 'cli' };
@@ -322,4 +324,46 @@ test('client: a conversation with a work folder anywhere in it is refused', asyn
   assert.equal(ledger.origin.get(a.id).reason, 'work');
   assert.ok(LedgerError);
   ledger.close();
+});
+
+test('client: the light copy keeps the words and one line per tool, and the chain of parents', () => {
+  const big = 'x'.repeat(50_000);
+  const src = [
+    { type: 'user', uuid: 'u1', parentUuid: null, sessionId: 'old', cwd: '/a', message: { role: 'user', content: 'サイトは Pages に置く' } },
+    { type: 'attachment', uuid: 'a1', parentUuid: 'u1', attachment: { type: 'prompt_snapshot', text: big } },
+    { type: 'assistant', uuid: 'r1', parentUuid: 'a1', sessionId: 'old', message: { role: 'assistant', content: [{ type: 'thinking', thinking: '', signature: big }] } },
+    { type: 'assistant', uuid: 'r2', parentUuid: 'r1', sessionId: 'old', message: { role: 'assistant', content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'cat .env', description: '設定を読む' } }] } },
+    { type: 'user', uuid: 'u2', parentUuid: 'r2', sessionId: 'old', toolUseResult: { stdout: 'TOKEN=ghp_secret' }, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: 'TOKEN=ghp_secret' + big }] } },
+    { type: 'assistant', uuid: 'r3', parentUuid: 'u2', sessionId: 'old', message: { role: 'assistant', content: [{ type: 'text', text: '決めました' }] } },
+    { type: 'file-history-snapshot', snapshot: {} },
+  ].map((l) => JSON.stringify(l));
+  const out = lighten(src, 'new').map((l) => JSON.parse(l));
+  assert.deepEqual(out.map((d) => d.uuid), ['u1', 'r2', 'u2', 'r3']);
+  assert.equal(out[1].parentUuid, 'u1', 'the lines left out are skipped in the chain');
+  assert.ok(out.every((d) => d.sessionId === 'new'));
+  assert.deepEqual(out[1].message.content[0].input, { 用途: 'Bash: 設定を読む' });
+  assert.equal(out[2].message.content[0].content, '(省略)');
+  assert.ok(!JSON.stringify(out).includes('ghp_secret'), 'no tool output, so no key in it');
+  assert.ok(lightChars(lighten(src, 'new')) < 1000);
+});
+
+test('client: how long the sign-in lasts, kept on the machine, sent to the server, said in the brief', async () => {
+  const home = path.join(tmpRoot, 'login');
+  fs.mkdirSync(home, { recursive: true });
+  const now = new Date('2026-12-20T00:00:00Z');
+  const sent = [];
+  const ends = await checkLogin({ home, cfg: { claude: '/bin/false' }, api: { login: async (b) => { sent.push(b); } }, loginEndsOf: () => new Date('2026-12-30T02:00:00Z'), now: () => now });
+  assert.equal(ends, '2026-12-30T02:00:00.000Z');
+  assert.deepEqual(sent, [{ ends: '2026-12-30T02:00:00.000Z' }]);
+  await checkLogin({ home, cfg: { claude: '/bin/false' }, api: { login: async (b) => { sent.push(b); } }, loginEndsOf: () => { throw new Error('asked again'); }, now: () => new Date(now.getTime() + 60_000) });
+  assert.equal(sent.length, 1, 'once an hour');
+  const left = loginDaysLeft(home, now);
+  assert.equal(left.days, 10);
+  assert.match(loginLine(left), /あと 10 日\(12\/30 まで\)/);
+  assert.equal(loginLine({ days: 20, ends: new Date() }), null);
+  const fetchImpl = async () => ({ status: 200, json: async () => ({ place: { id: 'p' }, text: '作業フォルダ: x' }) });
+  const out = JSON.parse(await decideBrief({ cwd: '/x', session_id: SID }, { url: 'http://s', key: 'k', login: left }, { fetchImpl, env: {} }));
+  assert.match(out.hookSpecificOutput.additionalContext, /作業フォルダ: x\n\nClaude のサインインはあと 10 日/);
+  const down = JSON.parse(await decideBrief({ cwd: '/x' }, { url: 'http://s', key: 'k', login: left }, { fetchImpl: async () => { throw new Error('down'); }, env: {} }));
+  assert.match(down.hookSpecificOutput.additionalContext, /サインインはあと 10 日/);
 });

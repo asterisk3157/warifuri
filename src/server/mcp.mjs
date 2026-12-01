@@ -1931,6 +1931,14 @@ function apiRouter(ledger, limit, secretaryRuns = () => false, home = null) {
     ledger.origin.purge();
     res.json({ asks: ledger.origin.queue(req.device) });
   });
+  // When the device's Claude Code sign-in ends, for the Web screens to show how long is left.
+  router.post('/origin/login', json, (req, res) => send(res, () => {
+    const ends = typeof req.body?.ends === 'string' ? Date.parse(req.body.ends) : NaN;
+    if (Number.isNaN(ends)) throw new LedgerError(['ends はサインインが切れる日時(ISO 8601)です']);
+    const name = `login_${req.device.toLowerCase().replace(/[^a-z_]/g, '_')}`;
+    ledger.setSettings('origin', { [name]: JSON.stringify({ device: req.device, ends: new Date(ends).toISOString() }) }, writerOf(req));
+    return { ok: true };
+  }));
   router.post('/origin/:id/claim', (req, res) => send(res, () => ledger.origin.claim(req.params.id, writerOf(req))));
   router.post('/origin/:id/answer', json, (req, res) => send(res, () => ledger.origin.answer(req.params.id, { answer: req.body?.answer, flags: req.body?.flags ?? [], usage: req.body?.usage ?? null }, writerOf(req))));
   router.post('/origin/:id/fail', json, (req, res) => send(res, () => ledger.origin.fail(req.params.id, { kind: req.body?.kind, detail: req.body?.detail }, writerOf(req))));
