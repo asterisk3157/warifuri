@@ -322,7 +322,7 @@ export function originStore({ one, all, transaction, record, now, LedgerError, r
       state: a.state === 'answered' ? 'waiting_for_person' : a.state,
       question: a.question,
       ...(a.state === 'ok' ? { answer: a.answer } : {}),
-      ...(a.state === 'returned' ? { note: 'ユーザーが答えを渡さないと決めました' } : {}),
+      ...(a.state === 'returned' ? { note: 'ユーザーがこの答えを渡さないと決めました。答えの中身が決まらなかったという意味ではありません。聞き方を変えて聞き直すか、ユーザーに直接聞きます' } : {}),
       ...(a.state === 'refused' || a.state === 'failed' ? { note: (a.state === 'refused' ? REFUSE_KINDS : FAIL_KINDS)[a.reason] ?? FAIL_KINDS.error } : {}),
       created_at: a.created_at,
       decided_at: a.decided_at,
