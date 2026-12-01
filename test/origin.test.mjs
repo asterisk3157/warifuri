@@ -1,0 +1,322 @@
+// Tests for 元の会話への質問 (原則26): an AI outside asks the conversation that started a task,
+// the device that holds the conversation answers it without tools, and the answer reaches the
+// AI outside only once the person said OK on the Web screens.
+
+import test, { after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { openLedger, LedgerError } from '../src/ledger/ledger.mjs';
+import { createServer } from '../src/server/mcp.mjs';
+import { ASKS_PER_TASK_DAY } from '../src/ledger/origin.mjs';
+import { startsIn, bindStarts } from '../src/client/origin-bind.mjs';
+import {
+  promptFor, folderRefusal, screen, initProblem, outcome, runRound, serverApi, inspect, quoted, readConfig, OFF_FILE,
+} from '../src/client/origin.mjs';
+
+const H = { actor: 'human' };
+const W = { actor: 'cli' };
+const WEB = { actor: 'web', device: null };
+const MAC = { actor: 'device-key', device: 'mac' };
+const SID = '11111111-2222-4333-8444-555555555555';
+const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'warifuri-origin-'));
+after(() => fs.rmSync(tmpRoot, { recursive: true, force: true }));
+
+function clock(start = Date.parse('2026-12-01T03:00:00Z')) {
+  let at = start;
+  const now = () => new Date((at += 1));
+  now.forward = (ms) => { at += ms; };
+  return now;
+}
+
+const MUSE = { hide: { 仕事: ['people', 'knowledge', 'details'] }, write: ['note', 'prep', 'start', 'release', 'close', 'ask_origin'], write_profiles: ['趣味'] };
+
+function seed(ledger) {
+  const work = ledger.createGoal({ title: '仕事のゴール', mode: 'ai_worker', profile: '仕事' }, H);
+  const hobby = ledger.createGoal({ title: '趣味のゴール', mode: 'ai_worker', profile: '趣味' }, H);
+  const t = (title, fields) => ledger.createTask({ title, mode: 'ai_worker', cloud_ok: true, after: [], ...fields }, H).id;
+  const ids = { work: t('仕事の調べもの', { goal_id: work.id }), hobby: t('サイトの置き場を決める', { goal_id: hobby.id }), loose: t('プロフィールなし', {}) };
+  ledger.addDevice('mac', W);
+  ledger.addDevice('muse', W);
+  ledger.setDeviceScope('muse', MUSE, W);
+  return ids;
+}
+
+// The device starts the task in its conversation, and its stop hook binds the conversation.
+function startAndBind(ledger, taskId, sessionId = SID) {
+  ledger.start(taskId, { device: 'mac' }, MAC);
+  return ledger.origin.bind({ task_id: taskId, session_id: sessionId, cwd: '/home/user/site' }, MAC);
+}
+
+test('ledger: a task is bound only to a conversation of the device that started it', () => {
+  const ledger = openLedger(':memory:', { now: clock() });
+  const ids = seed(ledger);
+  assert.throws(() => ledger.origin.bind({ task_id: ids.hobby, session_id: SID }, MAC), /持っていない/);
+  assert.equal(startAndBind(ledger, ids.hobby).bound, true);
+  assert.equal(ledger.origin.bind({ task_id: ids.hobby, session_id: SID }, MAC).bound, false, 'the same binding again changes nothing');
+  assert.throws(() => ledger.origin.bind({ task_id: ids.hobby, session_id: 'not-a-uuid' }, MAC), /UUID/);
+  assert.equal(ledger.origin.sessionsOf(ids.hobby)[0].session_id, SID);
+  ledger.close();
+});
+
+test('ledger: who may ask, and the limits', () => {
+  const now = clock();
+  const ledger = openLedger(':memory:', { now });
+  const ids = seed(ledger);
+  const muse = { actor: 'oauth:muse', device: 'muse' };
+  assert.throws(() => ledger.origin.ask({ task_id: ids.hobby, question: '置き場は？' }, muse), /始めた会話が分かりません/);
+  startAndBind(ledger, ids.hobby);
+  ledger.release(ids.hobby, { next: '続き' }, MAC);
+  startAndBind(ledger, ids.work, '99999999-2222-4333-8444-555555555555');
+  assert.throws(() => ledger.origin.ask({ task_id: ids.work, question: '何を決めた？' }, muse), /仕事 のタスクは、この鍵では聞けません/);
+  assert.throws(() => ledger.origin.ask({ task_id: ids.hobby, question: '' }, muse), /質問/);
+  assert.throws(() => ledger.origin.ask({ task_id: ids.hobby, question: 'あ'.repeat(1001) }, muse), /1000 文字/);
+  const a = ledger.origin.ask({ task_id: ids.hobby, question: '置き場は？' }, muse);
+  assert.equal(a.state, 'queued');
+  assert.throws(() => ledger.origin.ask({ task_id: ids.hobby, question: 'もう1つ' }, muse), /まだ答えの出ていない質問/);
+  // A key without ask_origin may not ask.
+  ledger.setDeviceScope('muse', { ...MUSE, write: ['note'] }, W);
+  assert.deepEqual(ledger.origin.queue('mac'), [], 'the question is refused when the device looks for it');
+  assert.equal(ledger.origin.get(a.id).state, 'refused');
+  ledger.setDeviceScope('muse', MUSE, W);
+  // Per task and day.
+  for (let i = 1; i < ASKS_PER_TASK_DAY; i += 1) {
+    const b = ledger.origin.ask({ task_id: ids.hobby, question: `質問 ${i}` }, muse);
+    ledger.origin.claim(b.id, MAC);
+    ledger.origin.fail(b.id, { kind: 'error' }, MAC);
+  }
+  assert.throws(() => ledger.origin.ask({ task_id: ids.hobby, question: 'まだ聞く' }, muse), /1日 3 件まで/);
+  // The records keep no text of the question.
+  assert.ok(!JSON.stringify(ledger.records(a.id)).includes('置き場は'));
+  ledger.close();
+});
+
+test('ledger: answered → 確認待ち; only the Web screens decide; OK reaches the asker, a return does not', () => {
+  const now = clock();
+  const ledger = openLedger(':memory:', { now });
+  const ids = seed(ledger);
+  const muse = { actor: 'oauth:muse', device: 'muse' };
+  startAndBind(ledger, ids.hobby);
+  const a = ledger.origin.ask({ task_id: ids.hobby, question: '置き場は？' }, muse);
+  assert.deepEqual(ledger.origin.queue('mac').map((q) => q.id), [a.id]);
+  assert.deepEqual(ledger.origin.queue('other'), []);
+  assert.throws(() => ledger.origin.claim(a.id, { actor: 'device-key', device: 'other' }), /ありません/);
+  const taken = ledger.origin.claim(a.id, MAC);
+  assert.equal(taken.question, '置き場は？');
+  assert.equal(taken.session_id, SID);
+  const out = ledger.origin.answer(a.id, { answer: 'Cloudflare Pages に置くと決めました。', flags: [] }, MAC);
+  assert.equal(ledger.origin.forAsker('muse')[0].state, 'waiting_for_person');
+  assert.equal(ledger.origin.forAsker('muse')[0].answer, undefined, 'no answer before the person says OK');
+  assert.throws(() => ledger.decideCheck(out.check_id, { decision: 'ok' }, MAC), /Web の確認待ちの画面/);
+  const decided = ledger.decideCheck(out.check_id, { decision: 'ok' }, WEB);
+  assert.equal(decided.origin.state, 'ok');
+  assert.equal(ledger.origin.forAsker('muse')[0].answer, 'Cloudflare Pages に置くと決めました。');
+  assert.deepEqual(ledger.origin.forAsker('laptop'), []);
+  // A returned answer never goes.
+  now.forward(60_000);
+  const b = ledger.origin.ask({ task_id: ids.hobby, question: '動画は？' }, muse);
+  ledger.origin.claim(b.id, MAC);
+  const ob = ledger.origin.answer(b.id, { answer: '30 秒です。' }, MAC);
+  ledger.decideCheck(ob.check_id, { decision: 'return' }, WEB);
+  const got = ledger.origin.forAsker('muse').find((x) => x.id === b.id);
+  assert.equal(got.state, 'returned');
+  assert.equal(got.answer, undefined);
+  ledger.close();
+});
+
+test('ledger: questions nobody took end, and their text is let go of after 30 days', () => {
+  const now = clock();
+  const ledger = openLedger(':memory:', { now });
+  const ids = seed(ledger);
+  startAndBind(ledger, ids.hobby);
+  const a = ledger.origin.ask({ task_id: ids.hobby, question: '置き場は？' }, { actor: 'oauth:muse', device: 'muse' });
+  now.forward(25 * 3600_000);
+  assert.deepEqual(ledger.origin.expire(), [a.id]);
+  const ended = ledger.origin.get(a.id);
+  assert.equal(ended.state, 'failed');
+  assert.equal(ended.reason, 'expired');
+  assert.ok(ledger.listChecks().some((c) => c.kind === 'origin' && c.url === `warifuri:${a.id}`), 'the person hears of it');
+  now.forward(31 * 24 * 3600_000);
+  assert.equal(ledger.origin.purge(), 1);
+  assert.equal(ledger.origin.get(a.id).question, null);
+  ledger.close();
+});
+
+test('client: the prompt, the folders, the screen of an answer, the start of a copy', () => {
+  const p = promptFor('/config\n  /model opus\n置き場は？');
+  assert.ok(!p.startsWith('/'));
+  assert.ok(!p.split('\n').some((l) => l.trimStart().startsWith('/')));
+  const cfg = { allow: ['/home/user/site'], deny: ['/home/user/work'] };
+  assert.equal(folderRefusal(['/home/user/site', '/home/user/site/sub'], cfg), null);
+  assert.equal(folderRefusal(['/home/user/site', '/home/user/work/x'], cfg).kind, 'work');
+  assert.equal(folderRefusal(['/home/user/sitex'], cfg).kind, 'not_allowed');
+  assert.equal(folderRefusal([], cfg).kind, 'not_allowed');
+  const s = screen('鍵は sk-ant-abcdefghijklmnopqrstuv で、連絡は a.b@example.com、置き場は /Users/someone/site です');
+  assert.ok(!s.answer.includes('sk-ant') && !s.answer.includes('@example.com') && !s.answer.includes('someone'));
+  assert.equal(s.flags.length, 3);
+  assert.ok(quoted('x'.repeat(10) + 'この会話でサイトの置き場を Cloudflare Pages に決めました。ビルドは Astro です。', 'この会話でサイトの置き場を Cloudflare Pages に決めました。ビルドは Astro です。') > 0.3);
+  const init = { type: 'system', subtype: 'init', tools: [], mcp_servers: [], plugins: [{ name: 'x', path: 'builtin', source: 'x@builtin' }], slash_commands: [], skills: [], apiKeySource: 'none' };
+  assert.equal(initProblem([init]), null);
+  assert.equal(initProblem([{ type: 'system', subtype: 'session_title_changed' }, init]), null);
+  assert.match(initProblem([{ type: 'system', subtype: 'hook_started' }, init]), /ほかの行/);
+  assert.match(initProblem([{ type: 'assistant' }]), /起動の知らせがありません/);
+  assert.match(initProblem([{ ...init, tools: ['Bash'] }]), /道具/);
+  assert.match(initProblem([init, { ...init, mcp_servers: [{ name: 'gmail' }] }]), /MCP/);
+  assert.match(initProblem([{ ...init, slash_commands: ['config'] }]), /コマンド/);
+  assert.match(initProblem([{ ...init, plugins: [{ name: 'mine', path: '/x', source: 'mine@market' }] }]), /mine/);
+  const ok = { type: 'result', is_error: false, result: '決めました', usage: { input_tokens: 2, cache_read_input_tokens: 10, output_tokens: 5 } };
+  assert.equal(outcome({ events: [init, ok], stderr: '', timedOut: false }).answer, '決めました');
+  assert.equal(outcome({ events: [init, ok], stderr: '', timedOut: true }).kind, 'timeout');
+  assert.equal(outcome({ events: [{ ...init, tools: ['Read'] }, ok], stderr: '', timedOut: false }).kind, 'isolation');
+  assert.equal(outcome({ events: [init, { type: 'system', subtype: 'hook_started' }, ok], stderr: '', timedOut: false }).kind, 'isolation');
+  assert.equal(outcome({ events: [], stderr: 'Invalid API key · Please run /login', timedOut: false, code: 1 }).kind, 'auth');
+  assert.equal(outcome({ events: [init, { type: 'result', is_error: true, result: "You've hit your usage limit" }], stderr: '', timedOut: false }).kind, 'quota');
+});
+
+test('client: the stop hook finds the starts that went through', async () => {
+  const lines = [
+    { type: 'assistant', message: { content: [{ type: 'tool_use', id: 'a', name: 'mcp__warifuri__start', input: { task_id: 't_1', place: '/x' } }] } },
+    { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'a', content: [{ type: 'text', text: '{"id":"t_1","hold": {"device":"mac"}}' }] }] } },
+    { type: 'assistant', message: { content: [{ type: 'tool_use', id: 'b', name: 'mcp__warifuri__start', input: { task_id: 't_2' } }] } },
+    { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'b', is_error: true, content: 'refused' }] } },
+    { type: 'assistant', message: { content: [{ type: 'tool_use', id: 'c', name: 'mcp__other__start', input: { task_id: 't_3' } }] } },
+    { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'c', content: '{"hold": 1}' }] } },
+  ].map((l) => JSON.stringify(l));
+  assert.deepEqual(startsIn(lines), ['t_1']);
+  const file = path.join(tmpRoot, 'stop.jsonl');
+  fs.writeFileSync(file, `${lines.join('\n')}\n`);
+  const sent = [];
+  const fetchImpl = async (url, init) => { sent.push(JSON.parse(init.body)); return { ok: true }; };
+  const stateFile = path.join(tmpRoot, 'bind-state.json');
+  const payload = { session_id: SID, transcript_path: file, cwd: '/x' };
+  assert.deepEqual(await bindStarts(payload, { url: 'http://s', key: 'k', stateFile, fetchImpl, env: {} }), ['t_1']);
+  assert.deepEqual(sent, [{ task_id: 't_1', session_id: SID, cwd: '/x' }]);
+  assert.deepEqual(await bindStarts(payload, { url: 'http://s', key: 'k', stateFile, fetchImpl, env: {} }), [], 'what was read is not read again');
+  assert.deepEqual(await bindStarts(payload, { url: 'http://s', key: 'k', stateFile: null, fetchImpl, env: { WARIFURI_ORIGIN_CHILD: '1' } }), [], 'never in a copy');
+});
+
+test('end to end: the AI outside asks over MCP, the device answers over /api, the person says OK, for_me gives it', async (t) => {
+  const ledger = openLedger(':memory:', { now: (() => { let i = 0; return () => new Date(Date.now() + (i += 1)); })() });
+  const ids = seed(ledger);
+  const keys = { mac: ledger.issueKey('mac', W).key, muse: ledger.issueKey('muse', W).key };
+  const home = path.join(tmpRoot, 'home');
+  fs.mkdirSync(home, { recursive: true });
+  const server = createServer({ ledger, home, secretary: false });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const client = new Client({ name: 'test', version: '0.0.0' });
+  t.after(async () => {
+    await client.close();
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
+    ledger.close();
+  });
+  await client.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${keys.muse}` } } }));
+  const call = async (name, args = {}) => {
+    const res = await client.callTool({ name, arguments: args });
+    return { data: res.isError ? null : res.structuredContent, text: res.content[0]?.text ?? '', error: Boolean(res.isError) };
+  };
+
+  // The device's brief names the conversation; its stop hook binds it after start.
+  const brief = await fetch(`${base}/api/brief?dir=${encodeURIComponent('/home/user/site')}&session=${SID}&source=startup`, { headers: { authorization: `Bearer ${keys.mac}` } });
+  assert.equal(brief.status, 200);
+  assert.equal((await call('ask_origin', { task_id: ids.hobby, question: '置き場は？' })).error, true, 'no conversation is known yet');
+  ledger.start(ids.hobby, { device: 'mac' }, { actor: 'device-key', device: 'mac' });
+  const bound = await fetch(`${base}/api/origin/bind`, { method: 'POST', headers: { authorization: `Bearer ${keys.mac}`, 'content-type': 'application/json' }, body: JSON.stringify({ task_id: ids.hobby, session_id: SID, cwd: '/home/user/site' }) });
+  assert.equal(bound.status, 200);
+  // A guest key may not use the device's API.
+  assert.equal((await fetch(`${base}/api/origin/queue`, { headers: { authorization: `Bearer ${keys.muse}` } })).status, 403);
+
+  const work = await call('ask_origin', { task_id: ids.work, question: '何を決めた？' });
+  assert.equal(work.error, true);
+  const asked = await call('ask_origin', { task_id: ids.hobby, question: 'サイトの置き場は何に決めましたか' });
+  assert.equal(asked.data.state, 'queued');
+
+  // The device: its own settings and a conversation of an allowed folder.
+  const projects = path.join(tmpRoot, 'projects');
+  fs.mkdirSync(path.join(projects, '-home-user-site'), { recursive: true });
+  fs.writeFileSync(path.join(projects, '-home-user-site', `${SID}.jsonl`), [
+    { type: 'user', cwd: '/home/user/site', message: { content: 'サイトは Cloudflare Pages に置く' } },
+    { type: 'assistant', cwd: '/home/user/site', message: { content: [{ type: 'text', text: '了解' }], usage: { input_tokens: 10, output_tokens: 2 } } },
+  ].map((l) => JSON.stringify(l)).join('\n'));
+  assert.deepEqual(inspect(path.join(projects, '-home-user-site', `${SID}.jsonl`)).cwds, ['/home/user/site']);
+  const mac = path.join(tmpRoot, 'mac');
+  fs.mkdirSync(mac, { recursive: true });
+  fs.writeFileSync(path.join(mac, 'origin.json'), JSON.stringify({ claude: '/bin/false', allow: ['/home/user/site'], deny: ['/home/user/work'] }));
+  const runs = [];
+  const fakeRun = async (o) => {
+    runs.push(o);
+    return {
+      timedOut: false, code: 0, stderr: '',
+      events: [
+        { type: 'system', subtype: 'init', tools: [], mcp_servers: [], plugins: [], slash_commands: [], skills: [], apiKeySource: 'none' },
+        { type: 'result', is_error: false, result: 'Cloudflare Pages に置くと決めました。連絡先は x@example.com です。', usage: { input_tokens: 5, output_tokens: 9 } },
+      ],
+    };
+  };
+  const api = serverApi({ url: base, key: keys.mac });
+  const versions = [];
+  const round = await runRound({ home: mac, api, projects, selfTest: async (cfg, v) => { versions.push(v); return null; }, run: fakeRun, version: () => 'v1' });
+  assert.equal(round.answered[0].state, 'answered');
+  assert.ok(!runs[0].prompt.startsWith('/'));
+  assert.ok(runs[0].prompt.includes('サイトの置き場は何に決めましたか'));
+
+  // The guest sees nothing of it before the person's word: not in checks, not in for_me.
+  const before = await call('for_me');
+  assert.equal(before.data.origin[0].state, 'waiting_for_person');
+  assert.equal(before.data.origin[0].answer, undefined);
+  assert.ok(!before.data.checks.items.some((c) => c.kind === 'origin'));
+  assert.ok(!(await call('checks')).data.checks.some((c) => c.kind === 'origin'));
+
+  const check = ledger.listChecks().find((c) => c.kind === 'origin');
+  const shown = ledger.origin.get(ledger.origin.recent()[0].id);
+  assert.ok(shown.answer.includes('[メールアドレスを伏せた]'));
+  assert.ok(shown.flags.some((f) => f.includes('メールアドレス')));
+  ledger.decideCheck(check.id, { decision: 'ok' }, WEB);
+  const got = await call('for_me');
+  assert.equal(got.data.origin[0].state, 'ok');
+  assert.match(got.data.origin[0].answer, /Cloudflare Pages/);
+
+  // Turned off on the device: the next question is refused with why.
+  fs.writeFileSync(path.join(mac, OFF_FILE), 'x');
+  assert.equal(readConfig(mac).on, false);
+  ledger.start(ids.hobby, { device: 'mac' }, { actor: 'device-key', device: 'mac' });
+  const again = await call('ask_origin', { task_id: ids.hobby, question: 'もう1つ' });
+  assert.equal(again.data.state, 'queued');
+  const off = await runRound({ home: mac, api, projects, selfTest: async () => null, run: fakeRun, version: () => 'v1' });
+  assert.equal(off.off, true);
+  assert.equal(ledger.origin.get(again.data.id).reason, 'off');
+  assert.equal(runs.length, 1);
+});
+
+test('client: a conversation with a work folder anywhere in it is refused', async () => {
+  const ledger = openLedger(':memory:', { now: clock() });
+  const ids = seed(ledger);
+  startAndBind(ledger, ids.hobby);
+  const a = ledger.origin.ask({ task_id: ids.hobby, question: '置き場は？' }, { actor: 'oauth:muse', device: 'muse' });
+  const projects = path.join(tmpRoot, 'projects-work');
+  fs.mkdirSync(path.join(projects, 'x'), { recursive: true });
+  fs.writeFileSync(path.join(projects, 'x', `${SID}.jsonl`), [
+    { type: 'user', cwd: '/home/user/site', message: { content: 'a' } },
+    { type: 'user', cwd: '/home/user/work/client', message: { content: 'b' } },
+  ].map((l) => JSON.stringify(l)).join('\n'));
+  const mac = path.join(tmpRoot, 'mac-work');
+  fs.mkdirSync(mac, { recursive: true });
+  fs.writeFileSync(path.join(mac, 'origin.json'), JSON.stringify({ claude: '/bin/false', allow: ['/home/user'], deny: ['/home/user/work'] }));
+  const api = {
+    queue: async () => ledger.origin.queue('mac'),
+    claim: async (id) => ledger.origin.claim(id, MAC),
+    answer: async (id, b) => ledger.origin.answer(id, b, MAC),
+    fail: async (id, b) => ledger.origin.fail(id, b, MAC),
+  };
+  let ran = false;
+  await runRound({ home: mac, api, projects, selfTest: async () => null, run: async () => { ran = true; return {}; }, version: () => 'v1' });
+  assert.equal(ran, false);
+  assert.equal(ledger.origin.get(a.id).state, 'refused');
+  assert.equal(ledger.origin.get(a.id).reason, 'work');
+  assert.ok(LedgerError);
+  ledger.close();
+});

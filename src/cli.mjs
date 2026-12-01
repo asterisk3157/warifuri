@@ -40,6 +40,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { openLedger, LedgerError } from './ledger/ledger.mjs';
 import { normalizeScope, HIDE_ITEMS } from './ledger/scope.mjs';
@@ -52,6 +53,8 @@ import { connect, redact } from './client/connect.mjs';
 import { decide, readKey } from './client/gate.mjs';
 import { decideCalendar } from './client/calendar-hook.mjs';
 import { decideStop, STATE_FILE as STOP_STATE_FILE } from './client/stop-hook.mjs';
+import { BIND_STATE_FILE } from './client/origin-bind.mjs';
+import * as origin from './client/origin.mjs';
 import { decideBrief } from './client/brief-hook.mjs';
 import { decideTools } from './secretary/tool-hook.mjs';
 import * as secretary from './secretary/secretary.mjs';
@@ -96,6 +99,7 @@ const USAGE = [
   '       warifuri hook stop',
   '       warifuri hook brief',
   '       warifuri hook calendar [claude|codex]',
+  '       warifuri origin run|check|status|on|off|plist',
   '       warifuri secretary enable|disable',
   '       warifuri secretary run <nightly|morning|inbox|weekly>',
   '       warifuri google login',
@@ -135,6 +139,11 @@ const USAGE = [
   'ending its turn, once per conversation, to close or release the task it still holds.',
   'hook brief hands an agent, when a conversation starts in a place, the task it holds there,',
   'the contents of the profile\'s knowledge by name and its people, one line each.',
+  'origin answers, on this machine, the questions AIs outside put to the conversation that',
+  'started a task (docs/integrations.md). Its own settings are origin.json in the data',
+  'directory. run does one round (launchd runs it every minute: plist prints the job), check',
+  'checks that Claude Code runs without tools, MCP servers and hooks, status shows the',
+  'settings and the last check, off stops answering and on starts again.',
   'hook calendar stops a write to a calendar through the agent\'s own MCP while the',
   'secretary runs. All of them let the call through whenever they cannot ask.',
   '',
@@ -863,7 +872,7 @@ async function runHook(args) {
         url: v.WARIFURI_SERVER_URL, key: readKey(v.WARIFURI_DEVICE_KEY_FILE), gate: v.WARIFURI_GATE,
         ...(setting ? { route: v[setting], setting } : {}),
         ...(args[0] === 'brief' ? { brief: v.WARIFURI_BRIEF } : {}),
-        ...(args[0] === 'stop' ? { stop: v.WARIFURI_STOP, capture: v.WARIFURI_CAPTURE, stateFile: path.join(cfg.home, STOP_STATE_FILE) } : {}),
+        ...(args[0] === 'stop' ? { stop: v.WARIFURI_STOP, capture: v.WARIFURI_CAPTURE, stateFile: path.join(cfg.home, STOP_STATE_FILE), bindStateFile: path.join(cfg.home, BIND_STATE_FILE) } : {}),
       });
     }
   } catch {
@@ -872,6 +881,89 @@ async function runHook(args) {
   // Exit at once: an open connection to the server must not keep the hook waiting.
   await new Promise((resolve) => (output ? process.stdout.write(`${output}\n`, resolve) : resolve()));
   process.exit(0);
+}
+
+// warifuri origin: the answerer of 元の会話への質問 on this machine (src/client/origin.mjs).
+async function runOrigin(args) {
+  const [sub, ...rest] = args;
+  const { values } = parseArgs({ args: rest, options: flagOptions('origin') });
+  const cfg = loadConfig({ flags: values, command: 'origin' });
+  const home = cfg.home;
+  const say = (line) => process.stdout.write(`${line}\n`);
+  const conf = origin.readConfig(home);
+  if (sub === 'off') {
+    fs.writeFileSync(path.join(home, origin.OFF_FILE), `${new Date().toISOString()}\n`, { mode: 0o600 });
+    say('元の会話への質問に答えるのを止めました');
+    return 0;
+  }
+  if (sub === 'on') {
+    fs.rmSync(path.join(home, origin.OFF_FILE), { force: true });
+    say(conf.missing ? `${path.join(home, origin.CONFIG_FILE)} がないので、まだ答えません` : '元の会話への質問に答えます');
+    return 0;
+  }
+  if (sub === 'status') {
+    let state = {};
+    try { state = JSON.parse(fs.readFileSync(path.join(home, origin.STATE_FILE), 'utf8')); } catch { /* none yet */ }
+    say(JSON.stringify({ config: path.join(home, origin.CONFIG_FILE), ...conf, state }, null, 2));
+    return 0;
+  }
+  if (sub === 'plist') {
+    const label = 'local.warifuri.origin';
+    const log = path.join(home, 'origin.log');
+    const esc = (v) => String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;');
+    say([
+      '<?xml version="1.0" encoding="UTF-8"?>',
+      '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
+      '<plist version="1.0"><dict>',
+      `  <key>Label</key><string>${label}</string>`,
+      '  <key>ProgramArguments</key><array>',
+      ...[process.execPath, fileURLToPath(new URL('../bin/warifuri.mjs', import.meta.url)), 'origin', 'run', '--home', home].map((a) => `    <string>${esc(a)}</string>`),
+      '  </array>',
+      '  <key>StartInterval</key><integer>60</integer>',
+      '  <key>RunAtLoad</key><true/>',
+      `  <key>StandardOutPath</key><string>${esc(log)}</string>`,
+      `  <key>StandardErrorPath</key><string>${esc(log)}</string>`,
+      '</dict></plist>',
+    ].join('\n'));
+    return 0;
+  }
+  if (sub === 'check') {
+    if (!conf.claude) {
+      say(`${path.join(home, origin.CONFIG_FILE)} に claude(Claude Code の絶対パス)を書きます`);
+      return 1;
+    }
+    const version = origin.claudeVersion(conf.claude);
+    const problem = await origin.selfTest(conf, { home });
+    if (problem) {
+      say(`確かめに失敗しました(Claude Code ${version}): ${problem}`);
+      return 1;
+    }
+    say(`確かめが通りました(Claude Code ${version})`);
+    return 0;
+  }
+  if (sub === 'run') {
+    if (cfg.problems.length) {
+      process.stderr.write(`warifuri: origin run: ${cfg.problems.join(' / ')}\n`);
+      return 1;
+    }
+    const v = cfg.values;
+    const key = readKey(v.WARIFURI_DEVICE_KEY_FILE);
+    if (!v.WARIFURI_SERVER_URL || !key) {
+      process.stderr.write('warifuri: origin run: サーバーの URL かデバイスの鍵がありません(warifuri connect)\n');
+      return 1;
+    }
+    const api = origin.serverApi({ url: v.WARIFURI_SERVER_URL, key });
+    const stamp = () => new Date().toISOString();
+    try {
+      const out = await origin.runRound({ home, api, selfTest: (c) => origin.selfTest(c, { home }), log: (l) => say(`${stamp()} ${l}`) });
+      if (out.asked) say(`${stamp()} ${JSON.stringify(out)}`);
+      return 0;
+    } catch (err) {
+      process.stderr.write(`${stamp()} warifuri: origin run: ${err.message}\n`);
+      return 1;
+    }
+  }
+  return usage('origin takes run, check, status, on, off or plist');
 }
 
 function main(argv) {
@@ -892,6 +984,12 @@ function main(argv) {
   }
   if (command === 'google') {
     runGoogle(rest).then((code) => {
+      process.exitCode = code;
+    });
+    return undefined;
+  }
+  if (command === 'origin') {
+    runOrigin(rest).then((code) => {
       process.exitCode = code;
     });
     return undefined;

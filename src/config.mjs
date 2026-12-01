@@ -22,7 +22,7 @@ export const SECRETS_FILE = 'secrets.env';
 
 const LEDGER = ['import', 'key', 'backup', 'oauth', 'serve', 'connect', 'secretary'];
 const SECRETARY = ['serve', 'secretary'];
-const CLIENT = ['connect', 'hook'];
+const CLIENT = ['connect', 'hook', 'origin'];
 const GOOGLE = ['serve', 'secretary', 'google'];
 
 const httpUrl = (v) => {
