@@ -189,9 +189,12 @@ test('client: the stop hook finds the starts that went through', async () => {
   const file = path.join(tmpRoot, 'stop.jsonl');
   fs.writeFileSync(file, `${lines.join('\n')}\n`);
   const sent = [];
-  const fetchImpl = async (url, init) => { sent.push(JSON.parse(init.body)); return { ok: true }; };
+  const fetchImpl = async (url, init) => { sent.push(JSON.parse(init.body)); return { ok: true, status: 200 }; };
   const stateFile = path.join(tmpRoot, 'bind-state.json');
   const payload = { session_id: SID, transcript_path: file, cwd: '/x' };
+  const old = async () => ({ ok: false, status: 404 });
+  assert.deepEqual(await bindStarts(payload, { url: 'http://s', key: 'k', stateFile, fetchImpl: old, env: {} }), []);
+  assert.ok(!fs.existsSync(stateFile), 'a server without the binding leaves the conversation to be read again');
   assert.deepEqual(await bindStarts(payload, { url: 'http://s', key: 'k', stateFile, fetchImpl, env: {} }), ['t_1']);
   assert.deepEqual(sent, [{ task_id: 't_1', session_id: SID, cwd: '/x' }]);
   assert.deepEqual(await bindStarts(payload, { url: 'http://s', key: 'k', stateFile, fetchImpl, env: {} }), [], 'what was read is not read again');

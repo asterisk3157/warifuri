@@ -102,8 +102,9 @@ export async function bindStarts(payload, { url, key, stateFile, env = process.e
         body: JSON.stringify({ task_id: taskId, session_id: session, cwd: typeof payload.cwd === 'string' ? payload.cwd : null }),
         signal: AbortSignal.timeout(timeoutMs),
       }).catch(() => null);
-      // Not reached: read it again next time.
-      if (!res) return bound;
+      // Not reached, or a server that does not know the binding yet (404) or failed: read it
+      // again next time. A refusal (400: the device does not hold the task) is final.
+      if (!res || res.status === 404 || res.status >= 500) return bound;
       if (res.ok) bound.push(taskId);
     }
     if (stateFile) {
