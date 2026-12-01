@@ -59,3 +59,29 @@ export async function decideBrief(payload, { url, key, brief = 'on', login = nul
     return line ? briefOutput(line) : null;
   }
 }
+
+// The news: a UserPromptSubmit hook. Each time the person sends something, what an AI outside
+// did in this place that this conversation was not told yet (the server keeps what each
+// conversation was told), so a conversation left open hears it too. Asks
+// GET <url>/api/news?dir=<cwd>&session=<id>  ->  { place, text }. Says nothing on any failure,
+// in a conversation the device's own answerer opened, or with the brief off.
+export const newsOutput = (text) => JSON.stringify({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: text } });
+
+export async function decideNews(payload, { url, key, brief = 'on' }, { fetchImpl = fetch, timeoutMs = BRIEF_TIMEOUT_MS, env = process.env } = {}) {
+  if (brief === 'off' || !url || !key) return null;
+  if (!payload || typeof payload !== 'object' || childOfAnswerer(env)) return null;
+  const cwd = typeof payload.cwd === 'string' && path.isAbsolute(payload.cwd) ? payload.cwd : null;
+  const session = typeof payload.session_id === 'string' && payload.session_id ? payload.session_id : null;
+  if (!cwd || !session) return null;
+  try {
+    const res = await fetchImpl(`${url.replace(/\/+$/, '')}/api/news?${new URLSearchParams({ dir: cwd, session })}`, {
+      headers: { authorization: `Bearer ${key}` },
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    const body = res.status === 200 ? await res.json() : null;
+    const text = body && typeof body === 'object' && body.place && typeof body.text === 'string' ? body.text.trim() : '';
+    return text ? newsOutput([...text].slice(0, MAX_CHARS).join('')) : null;
+  } catch {
+    return null;
+  }
+}
