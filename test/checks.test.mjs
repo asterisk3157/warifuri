@@ -28,12 +28,12 @@ const ticking = () => {
 function seed(ledger) {
   const work = ledger.createGoal({ title: '仕事のゴール', mode: 'ai_worker', profile: '仕事' }, H);
   const hobby = ledger.createGoal({ title: '趣味のゴール', mode: 'ai_worker', profile: '趣味' }, H);
-  const t = (title, fields) => ledger.createTask({ title, mode: 'ai_worker', cloud_ok: true, after: [], ...fields }, H).id;
+  const t = (title, fields) => ledger.createTask({ title, mode: 'ai_worker', cloud_ok: true, no_handoff: true, after: [], ...fields }, H).id;
   return { workGoal: work.id, hobbyGoal: hobby.id, work: t('仕事の調べもの', { goal_id: work.id }), hobby: t('模型の塗料を調べる', { goal_id: hobby.id }) };
 }
 
 test('schema: checks and tasks.unverified are there', () => {
-  assert.equal(SCHEMA_VERSION, 25);
+  assert.equal(SCHEMA_VERSION, 26);
 });
 
 test('a task from outside waits for the person: it is not started or offered until OK', () => {

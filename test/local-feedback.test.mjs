@@ -102,7 +102,7 @@ test('brief: the answers from the conversations of tasks are only counted, with 
   ledger.origin.claim(a.id, MAC);
   ledger.origin.answer(a.id, { answer: '答えの本文', hold: true }, MAC);
   const b = briefFor(ledger, { device: 'mac', dir: '/home/user/site', sessionId: SID2, checksUrl: 'https://app.example.com/checks' });
-  assert.match(b.text, /元の会話への答えが 1 件、確認待ちの画面で: https:\/\/app\.example\.com\/checks/);
+  assert.match(b.text, /止まった元の会話の答え・引き継ぎ書が 1 件あります。外の AI に渡すかは、ユーザーが Web の確認待ちで決めます\(https:\/\/app\.example\.com\/checks\)。手元からは OK を返さず/);
   assert.ok(!/OK と言え|答えの本文/.test(b.text));
   ledger.close();
 });
@@ -159,4 +159,28 @@ test('hook news: the UserPromptSubmit JSON, and nothing when it cannot or should
   assert.equal(await decideNews(payload, { url: 'http://x', key: 'k' }, { fetchImpl: broken, env: {} }), null);
   const empty = async () => ({ status: 200, json: async () => ({ place: { id: 'p' }, text: null }) });
   assert.equal(await decideNews(payload, { url: 'http://x', key: 'k' }, { fetchImpl: empty, env: {} }), null);
+});
+
+test('news: the conversation is asked to compare the result with what it decided, and told how many things the AI decided by itself', () => {
+  const { ledger, mine } = setup();
+  ledger.start(mine.id, { device: 'muse', expiresAt: '2026-12-02T00:00:00Z' }, MUSE);
+  ledger.setState(mine.id, 'done', { result: '書いた' }, MUSE);
+  ledger.addCheck({ kind: 'closed', title: 't', task_id: mine.id, assumed: ['3行目の比喩', '色'] }, MUSE);
+  const n = newsFor(ledger, { device: 'mac', dir: '/home/user/site', sessionId: SID });
+  assert.match(n.text, /自分で決めたこと 2 件/);
+  assert.match(n.text, /照らし合わせ/);
+  assert.ok(!/3行目の比喩/.test(n.text), 'what the AI wrote is never told');
+  ledger.close();
+});
+
+test('decide_check: a task from outside is let start only on the Web; a conversation may discard it', () => {
+  const { ledger } = setup();
+  const goal = ledger.createGoal({ title: 'g', mode: 'ai_worker', profile: '趣味' }, H);
+  const a = ledger.createTask({ title: 'メールの頼み', mode: 'ai_worker', goal_id: goal.id, after: [], unverified: true }, MUSE);
+  const b = ledger.createTask({ title: 'メールの頼み2', mode: 'ai_worker', goal_id: goal.id, after: [], unverified: true }, MUSE);
+  const [ca, cb] = ledger.listChecks().filter((c) => c.kind === 'outside' && [a.id, b.id].includes(c.task_id)).sort((x, y) => (x.task_id === a.id ? -1 : 1));
+  assert.throws(() => ledger.decideCheck(ca.id, { decision: 'ok' }, MAC), /Web/);
+  assert.equal(ledger.decideCheck(ca.id, { decision: 'ok' }, { actor: 'web', device: null }).state, 'ok');
+  assert.equal(ledger.decideCheck(cb.id, { decision: 'return' }, MAC).state, 'returned');
+  ledger.close();
 });

@@ -2,7 +2,7 @@
 // The meta table holds schema_version, so later versions can migrate an existing file.
 // Add a new entry to MIGRATIONS for each change; never edit an entry that has shipped.
 
-export const SCHEMA_VERSION = 25;
+export const SCHEMA_VERSION = 26;
 
 const ENUM_STATE = "('ready','running','waiting','deferred','done','discarded')";
 const ENUM_MODE = "('ai_worker','human_with_ai','human')";
@@ -1015,6 +1015,18 @@ export const MIGRATIONS = [
     delivered_at TEXT NOT NULL,
     PRIMARY KEY (check_id, device, session_id)
   );
+  `,
+  // 25 → 26: 引き継ぎ書. origin_asks.kind: a question an AI outside wrote ('question') or the
+  // ledger's own request for a handoff before an AI outside starts a task ('handoff');
+  // task_version: what the task said when the handoff was asked for, so a handoff is used only
+  // while the task still says that. tasks.no_handoff: the person's side said the task needs no
+  // handoff (no conversation to ask). checks.assumed: what an AI outside decided by itself, as
+  // it said when it closed the task (a JSON list).
+  `
+  ALTER TABLE origin_asks ADD COLUMN kind TEXT NOT NULL DEFAULT 'question' CHECK (kind IN ('question','handoff'));
+  ALTER TABLE origin_asks ADD COLUMN task_version TEXT;
+  ALTER TABLE tasks ADD COLUMN no_handoff INTEGER NOT NULL DEFAULT 0 CHECK (no_handoff IN (0,1));
+  ALTER TABLE checks ADD COLUMN assumed TEXT;
   `,
 ];
 

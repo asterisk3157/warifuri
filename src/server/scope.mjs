@@ -144,6 +144,7 @@ const GUARDS = {
   },
   create_task: {
     before: (ledger, scope, args) => {
+      if (args.no_handoff !== undefined) return errorResult('この鍵では、引き継ぎ不要の印(no_handoff)を付けられません');
       if (args.place_id !== undefined) return errorResult('この鍵では place_id を使えません。ゴール(goal_id)の下に作ります');
       if (args.goal_id === undefined) return errorResult('この鍵では、タスクをゴール(goal_id)の下に作ります。プロフィールが分からないタスクは作れません');
       const goal = ledger.get(args.goal_id);
@@ -162,37 +163,59 @@ const GUARDS = {
     },
   },
   workable: {
-    after: (ledger, scope, out) => {
+    after: (ledger, scope, out, args, device) => {
       if (!Array.isArray(scope.write_profiles)) {
         return { ...out, tasks: [], notice: 'この鍵には、書いてよいプロフィール(write_profiles)が決まっていないので、取ってよい仕事はありません' };
       }
-      return { ...out, tasks: out.tasks.filter((t) => writesProfile(scope, t.profile ?? null)), unsuited: guestUnsuited(scope, out.unsuited) };
+      // Where each task's 引き継ぎ書 stands for this key (ready, waiting, stopped, no_origin, ...).
+      const tasks = out.tasks.filter((t) => writesProfile(scope, t.profile ?? null))
+        .map((t) => ({ ...t, handoff: device ? ledger.origin.handoffFor(t.id, device).state : null }));
+      return { ...out, tasks, unsuited: guestUnsuited(scope, out.unsuited) };
     },
   },
   for_me: {
-    after: (ledger, scope, out) => {
+    after: (ledger, scope, out, args, device) => {
       // The tasks, the missed ones and the checks are narrowed as workable and checks narrow
       // them; the notice is made again from what is left, so it names no task the key may not see.
-      const narrowed = GUARDS.workable.after(ledger, scope, { tasks: out.workable });
-      const ids = new Set(narrowed.tasks.map((t) => t.id));
+      // A task that waits for its 引き継ぎ書, or cannot have one, is not missed.
+      const narrowed = GUARDS.workable.after(ledger, scope, { tasks: out.workable }, {}, device);
+      const ids = new Set(narrowed.tasks.filter((t) => ['ready', 'none', 'not_needed', null].includes(t.handoff)).map((t) => t.id));
       const missed = out.missed.filter((id) => ids.has(id));
+      const handoffReady = narrowed.tasks.filter((t) => t.handoff === 'ready').map((t) => t.id);
       const checks = GUARDS.checks.after(ledger, scope, { checks: out.checks.items }).checks;
       const notices = (out.notices ?? []).map((n) => guestNotice(ledger, scope, n)).filter(Boolean);
       const { notice: _dropped, ...rest } = out;
       const notice = narrowed.notice ?? (missed.length ? `前回の見回りからある、取ってよいタスクに手が付いていません: ${missed.join(', ')}。取るか、取らない理由を本人に伝えてください` : undefined);
       // The checks' counts are of all profiles; a key that does not see them all gets the count of what it sees.
-      return { ...rest, workable: narrowed.tasks, missed, checks: { open: checks.length, by_repo: {}, items: checks }, notices, unsuited: guestUnsuited(scope, out.unsuited), ...(notice ? { notice } : {}) };
+      return { ...rest, workable: narrowed.tasks, missed, handoff_ready: handoffReady, checks: { open: checks.length, by_repo: {}, items: checks }, notices, unsuited: guestUnsuited(scope, out.unsuited), ...(notice ? { notice } : {}) };
     },
   },
   start: {
-    before: (ledger, scope, args) => {
+    before: (ledger, scope, args, device) => {
       if (args.place !== undefined) return errorResult('この鍵では place を使えません。start には task_id だけを渡します');
       const refused = writeRefusal(ledger, scope, args.task_id, '持てません');
       if (refused) return refused;
       const task = ledger.get(args.task_id);
       if (!task.cloud_ok) return errorResult(`タスク ${args.task_id} には「クラウドでできる」の印がないので、この鍵では持てません`);
       if (task.mode !== 'ai_worker') return errorResult(`タスク ${args.task_id} は AI だけで終わるタスク(mode: ai_worker)ではないので、この鍵では持てません`);
-      return null;
+      // What start itself refuses is left to it, so no 引き継ぎ書 is asked for a task the key
+      // could not hold anyway (closed, from outside and not looked at, or another one held).
+      if (['done', 'discarded'].includes(task.state) || task.unverified) return null;
+      const held = ledger.held({ device });
+      if (held && held.id !== task.id) return null;
+      // 原則26: an AI outside works from the task's 引き継ぎ書, asked for here when there is none.
+      const gate = ledger.origin.handoffGate(task.id, { actor: 'device-key', device });
+      return gate.ok ? null : errorResult(gate.text);
+    },
+    after: (ledger, scope, out, args, device) => {
+      const h = ledger.origin.handoffFor(out.id, device);
+      return {
+        ...out,
+        handoff: h.state === 'ready' ? { id: h.id, text: h.text, at: h.at } : null,
+        handoff_notice: h.state === 'ready'
+          ? '引き継ぎ書(handoff.text)を読んでから作業します。「まだ決めていないこと」は自分で決めません。要るなら ask_origin で聞くか、決めずに止めて本人に伝えます。'
+          : '引き継ぎ不要のタスクです。本文と完了の条件だけで作業し、自分で決めたことは close の assumed に書きます。',
+      };
     },
   },
   ask_origin: {
@@ -313,7 +336,7 @@ export function scopedRegistrar(server, ledger, scope, device = null) {
         if (refused) return refused;
         const out = await handler(args, extra);
         if (out?.isError || !guard.after || !out?.structuredContent) return out;
-        const shaped = guard.after(ledger, scope, out.structuredContent, args ?? {});
+        const shaped = guard.after(ledger, scope, out.structuredContent, args ?? {}, device);
         if (shaped?.isError) return shaped;
         if (shaped && 'value' in shaped && 'text' in shaped) return asResult(shaped.value, shaped.text);
         return asResult(shaped);

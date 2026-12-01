@@ -117,7 +117,7 @@ export function newsFor(ledger, { device, dir, sessionId, checksUrl = null }) {
   return { place: { id: found.id, name: found.name }, text: lines.length ? [NEWS_HEAD, '', ...lines].join('\n') : null };
 }
 
-const CHECK_WORDS = { closed: '閉じた', pr: 'PR を出した', draft: '下書きを置いた' };
+const CHECK_WORDS = { closed: '閉じた', pr: 'PR を出した', draft: '下書きを置いた', outside: 'タスクを作った(着手の前に Web で OK が要る)' };
 const UNSUITED_WORDS = { context_local: '文脈が手元にしかない', needs_person: 'ユーザーの判断が要る', local_tools: '手元の道具が要る', other: 'その他' };
 
 // The lines on what an AI outside did, in fixed words with ids and the titles the person's side
@@ -126,11 +126,15 @@ export function checkLines(checks, unsuited = []) {
   const out = [];
   if (checks?.items?.length) {
     out.push('外の AI がこのフォルダのタスクでしたこと(確認待ち):');
-    for (const c of checks.items) out.push(`- ${CHECK_WORDS[c.kind] ?? c.kind}: ${c.title ? `「${line(c.title, 60)}」` : '(外の AI が作ったタスク)'}(タスク ${c.task_id}、確認待ち ${c.check_id})`);
+    for (const c of checks.items) {
+      const assumed = c.assumed > 0 ? `、自分で決めたこと ${c.assumed} 件` : '';
+      out.push(`- ${CHECK_WORDS[c.kind] ?? c.kind}: ${c.title ? `「${line(c.title, 60)}」` : '(外の AI が作ったタスク)'}(タスク ${c.task_id}、確認待ち ${c.check_id}${assumed})`);
+    }
     if (checks.more > 0) out.push(`- ほか ${checks.more} 件`);
-    out.push('ユーザーに伝え、get でタスクの成果を読んで見せます。ユーザーの言葉で decide_check に ok、return(戻す)、unsuited(Muse に向いていなかった。理由つき)を返します。');
+    out.push('get でタスクの成果を、checks で外の AI が自分で決めたこと(assumed)を読みます。この会話で決めたことと照らし合わせ、食い違いと、決めていないのに足された中身があれば、それを先にユーザーに言います。そのうえで成果を見せ、ユーザーの言葉で decide_check に ok、return(戻す)、unsuited(Muse に向いていなかった。理由つき)を返します。');
+    if (checks.items.some((c) => c.kind === 'outside')) out.push(`外の AI が作ったタスクに着手してよいかは、ユーザーが Web の確認待ちで決めます${checks.url ? `(${checks.url})` : ''}。手元からは OK を返しません。`);
   }
-  if (checks?.origin) out.push(`元の会話への答えが ${checks.origin} 件、確認待ちの画面で${checks.url ? `: ${checks.url}` : '決めます'}`);
+  if (checks?.origin) out.push(`止まった元の会話の答え・引き継ぎ書が ${checks.origin} 件あります。外の AI に渡すかは、ユーザーが Web の確認待ちで決めます${checks.url ? `(${checks.url})` : ''}。手元からは OK を返さず、ユーザーにそう伝えます。`);
   if (unsuited.length) {
     out.push('Muse に向いていなかった最近のタスク(cloud_ok を付けるときの参考):');
     for (const u of unsuited) out.push(`- ${u.title ? `「${line(u.title, 50)}」` : '(外の AI が作ったタスク)'}: ${UNSUITED_WORDS[u.reason] ?? u.reason}`);

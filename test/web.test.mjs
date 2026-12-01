@@ -800,10 +800,12 @@ test('確認待ち: the open checks with their tasks, OK and 戻す, and the cou
   const pr = ledger.addCheck({ kind: 'pr', title: '<b>PR</b>', url: 'https://github.com/example/repo/pull/1' }, { actor: 'device-key', device: 'laptop' });
   assert.equal((await (await get(base, '/web/api/about')).json()).checks_open, 2);
   const list = await (await get(base, '/web/api/checks')).json();
-  assert.deepEqual(list.open.map((c) => c.id), [closed.id, pr.id]);
-  assert.deepEqual(list.open[0].task, { id: ids.b, title: 'Write', state: 'done', unverified: false });
-  assert.equal(list.open[0].profile, 'research');
-  assert.deepEqual(list.by_repo, { 'example/repo': 1 });
+  // No conversation was told of them yet: they are here.
+  assert.deepEqual(list.untold.map((c) => c.id), [closed.id, pr.id]);
+  assert.deepEqual(list.gates, []);
+  assert.equal(list.elsewhere, 0);
+  assert.deepEqual(list.untold[0].task, { id: ids.b, title: 'Write', state: 'done', unverified: false });
+  assert.equal(list.untold[0].profile, 'research');
   assert.equal((await get(base, '/checks')).status, 200);
 
   const post = (id, body) => fetch(`${base}/web/api/checks/${id}`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: base }, body: JSON.stringify(body) });
@@ -812,8 +814,29 @@ test('確認待ち: the open checks with their tasks, OK and 戻す, and the cou
   const back = await (await post(closed.id, { decision: 'return', note: 'add a summary' })).json();
   assert.equal(ledger.get(ids.b).state, 'ready');
   assert.equal(ledger.get(ids.b).next, '戻された: add a summary');
-  assert.deepEqual(back.decided.map((c) => [c.id, c.state, c.decided_by]), [[closed.id, 'returned', 'web']]);
+  assert.deepEqual(back.untold.map((c) => c.id), [pr.id]);
+  assert.deepEqual([ledger.getCheck(closed.id).state, ledger.getCheck(closed.id).decided_by], ['returned', 'web']);
   assert.equal((await post(pr.id, { decision: 'ok' })).status, 200);
   assert.equal((await post(pr.id, { decision: 'ok' })).status, 400);
   assert.equal((await (await get(base, '/web/api/about')).json()).checks_open, 0);
+});
+
+test('確認待ち: the gates are always here; what a conversation was told of is left to it, and counted', async (t) => {
+  const { base, ledger, ids } = await start(t);
+  const DESK = { actor: 'device-key', device: 'desk' };
+  ledger.setState(ids.b, 'done', { result: 'wrote it' }, DESK);
+  const told = ledger.addCheck({ kind: 'closed', title: 'Write', task_id: ids.b }, DESK);
+  // A conversation in the task's place is told of it.
+  const place = ledger.listPlaces().find((p) => p.name === 'thesis');
+  ledger.update(ids.b, { place_id: place.id }, { actor: 'human' });
+  assert.equal(ledger.checkNotices({ device: 'laptop', placeId: place.id, sessionId: '11111111-2222-4333-8444-555555555555' }).items.length, 1);
+  const gate = ledger.addCheck({ kind: 'outside', title: 'From mail', task_id: ids.a }, DESK);
+  const list = await (await get(base, '/web/api/checks')).json();
+  assert.deepEqual(list.gates.map((c) => c.id), [gate.id]);
+  assert.deepEqual(list.untold, []);
+  assert.equal(list.elsewhere, 1);
+  const post = (id, body) => fetch(`${base}/web/api/checks/${id}`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: base }, body: JSON.stringify(body) });
+  assert.equal((await post(told.id, { decision: 'unsuited', reason: 'nope' })).status, 400);
+  assert.equal((await post(told.id, { decision: 'unsuited', reason: 'context_local' })).status, 200);
+  assert.equal(ledger.getCheck(told.id).unsuited, 'context_local');
 });

@@ -119,7 +119,12 @@ function workableRules(guest) {
     guest
       ? `取るときは start に task_id だけを渡します。持てるのは ${GUEST_HOLD_HOURS} 時間(hours で ${GUEST_HOLD_MAX_HOURS} 時間まで)で、過ぎると自動で外れます。続けるときは、もう一度 start します。`
       : '取るときは start で持ちます。',
+    ...(guest ? [
+      '作業は、そのタスクを作った・始めた手元の会話からの引き継ぎ書を読んでから始めます。引き継ぎ書がまだないと、start は台帳が会話に頼んだうえで断ります(handoff_waiting)。そのときは何も持っていないので手放さずに次へ進み、for_me の handoff_ready にそのタスクが出たら、もう一度 start します。start の結果の handoff.text が引き継ぎ書です。',
+      '引き継ぎ書の「まだ決めていないこと」は、自分で決めません。要るなら ask_origin で聞くか、そこで止めて本人に伝えます。handoff_stopped や handoff_no_origin で断られたタスクは、取らずに残します。',
+    ] : []),
     '閉じるときは close に state: done と、1行の result と、成果の置き場所(artifacts。URL か warifuri:<id>)を渡します。自分の機器の中にしかない成果は、置き場所になりません。',
+    '引き継ぎ書にも本文にもないことを、作業の中で自分で決めたら(言葉、数、選んだもの)、close の assumed に1件1行で書きます。「まだ決めていないこと」にあった点は、assumed に書いても決めてよいことになりません。',
     '調べた結果や下書きなど文章の成果は、prep で台帳に書き、artifacts に warifuri:<task_id> を渡します。GitHub に置くのは、コードやファイルのときだけです(GitHub への書き込みは、ユーザーの承認待ちで止まることがあるため)。',
     '終わらないときは release に、どこで止めたかを next に1行書いて手放します。',
     '外の AI が閉じたタスクは、ユーザーの確認待ちに並びます。メールの送信、購入、公開など外に出る操作はせず、下書きまでにします。',
@@ -730,6 +735,7 @@ function registerWriteTools(server, ledger, device, { write, writer, knowledge, 
       'only_at: "home" when it can be done only at home (it needs the home network, such as a company VPN); left out, ' +
       'anywhere. priority: the order the person gave among their tasks (1 first), only from their word. ' +
       'cloud_ok: true when an AI outside can finish it in its own cloud, with nothing on the person\'s devices (workable lists those). ' +
+      'no_handoff: true when the task needs no 引き継ぎ書 from a conversation (an AI outside starts a task only with one, from the conversation that made or started it; set this only when the body says all, such as a plain lookup). ' +
       'unverified: true when it was made from text that came from outside, such as a mail or a page (外から・未確認): nobody ' +
       'starts it until the person says OK in 確認待ち (checks). A task an AI outside makes is always marked so.',
     {
@@ -747,6 +753,7 @@ function registerWriteTools(server, ledger, device, { write, writer, knowledge, 
       only_at: z.enum(ONLY_AT).optional(),
       priority: z.number().int().optional(),
       cloud_ok: z.boolean().optional(),
+      no_handoff: z.boolean().optional(),
       unverified: z.boolean().optional(),
       after: z.array(z.string().min(1)).optional(),
     },
@@ -792,6 +799,7 @@ function registerWriteTools(server, ledger, device, { write, writer, knowledge, 
       only_at: z.enum(ONLY_AT).nullable().optional(),
       priority: z.number().int().nullable().optional(),
       cloud_ok: z.boolean().optional(),
+      no_handoff: z.boolean().optional(),
       profile: clearable,
       prep_wanted: z.boolean().optional(),
     },
@@ -936,8 +944,9 @@ function registerWriteTools(server, ledger, device, { write, writer, knowledge, 
       learned_people: z.string().optional(),
       next: z.string().optional(),
       artifacts: z.array(z.object({ label: z.string().optional(), url: z.string() })).optional(),
+      assumed: z.array(z.string()).optional(),
     },
-    async ({ id, state, learned_people: learnedPeople, artifacts, ...extra }) => {
+    async ({ id, state, learned_people: learnedPeople, artifacts, assumed, ...extra }) => {
       // 原則7: what an AI outside made is checked where it lies, so it says where.
       if (artifacts !== undefined) {
         const bad = artifacts.filter((a) => !ARTIFACT_URL.test(a.url.trim()));
@@ -951,7 +960,7 @@ function registerWriteTools(server, ledger, device, { write, writer, knowledge, 
       // What an AI outside closed waits for the person's look (確認待ち).
       if (device.scope && closed.title !== undefined && ledger.get(id)?.kind === 'task') {
         const words = state === 'done' ? `終えた: ${extra.result ?? ''}` : `やめた: ${extra.reason ?? ''}`;
-        out.check = ledger.addCheck({ kind: 'closed', title: closed.title, body: words.trim(), url: artifacts?.[0]?.url, task_id: id }, writer).id;
+        out.check = ledger.addCheck({ kind: 'closed', title: closed.title, body: words.trim(), url: artifacts?.[0]?.url, task_id: id, ...(assumed?.length ? { assumed } : {}) }, writer).id;
       }
       // A 下調べ that was there but is not rated: ask for one, without stopping the close. Not
       // of an AI outside, which has no rate_prep.

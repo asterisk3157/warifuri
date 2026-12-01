@@ -809,12 +809,11 @@ export function createWeb({
 
   api.get('/secretary', (req, res) => res.json(secretaryOut()));
 
-  // 確認待ち: the open checks, oldest first, each with its task's state, and the last answers.
-  const CHECKS_DECIDED = 10;
+  // 確認待ち: what only the person decides, and what reached no conversation.
   // A question to a task's conversation (origin), as the person reads it: who asked, what, and
   // the answer with what the answering machine noticed in it (flags).
   const askOut = (a) => (a ? {
-    id: a.id, task_id: a.task_id, asker: a.asker, device: a.device, state: a.state, reason: a.reason, question: a.question, answer: a.answer,
+    id: a.id, kind: a.kind, task_id: a.task_id, asker: a.asker, device: a.device, state: a.state, reason: a.reason, question: a.question, answer: a.answer,
     flags: a.flags, purged: Boolean(a.purged_at), created_at: a.created_at, answered_at: a.answered_at, decided_at: a.decided_at, auto: a.decided_by === 'auto',
     task_title: ledger.get(a.task_id)?.title ?? null,
   } : null);
@@ -826,27 +825,29 @@ export function createWeb({
       ...(m ? { origin: askOut(ledger.origin.get(m[1])) } : {}),
     };
   };
-  const ORIGIN_RECENT = 20;
   // When each device's Claude Code sign-in ends, as its answerer last said (warifuri origin).
   const loginsOut = () => Object.values(ledger.getSettings('origin'))
     .map((v) => { try { return JSON.parse(v); } catch { return null; } })
     .filter((v) => v && typeof v.device === 'string' && !Number.isNaN(Date.parse(v.ends)));
+  // What only the person decides here (関所): an answer of a task's conversation held before it
+  // goes to an AI outside, and a task from outside before it may be started. The rest of the open
+  // checks are answered in the conversation that was told of them; here are only those no
+  // conversation was told of, and how many are left to the conversations (elsewhere).
+  const GATES = ['origin', 'outside'];
   const checksOut = () => {
-    const counts = ledger.checkCounts();
-    return {
-      now: nowIso(), open: ledger.listChecks().map(checkOut), decided: ledger.listChecks({ state: 'decided', limit: CHECKS_DECIDED }).map(checkOut),
-      by_repo: counts.by_repo,
-      origin: ledger.origin.recent(ORIGIN_RECENT).map(askOut),
-      logins: loginsOut(),
-    };
+    const told = ledger.deliveredChecks();
+    const open = ledger.listChecks();
+    const gates = open.filter((c) => GATES.includes(c.kind));
+    const untold = open.filter((c) => !GATES.includes(c.kind) && !told.has(c.id));
+    return { now: nowIso(), gates: gates.map(checkOut), untold: untold.map(checkOut), elsewhere: open.length - gates.length - untold.length };
   };
-  const withColors = (out) => ({ ...out, colors: profileColors(home, [...new Set([...out.open, ...out.decided].map((c) => c.profile).filter(Boolean))]) });
+  const withColors = (out) => ({ ...out, colors: profileColors(home, [...new Set([...out.gates, ...out.untold].map((c) => c.profile).filter(Boolean))]) });
   api.get('/checks', (req, res) => res.json(withColors(checksOut())));
-  // The person's answer: { decision: ok | return, note? }.
+  // The person's answer: { decision: ok | return | unsuited, note?, reason? (unsuited) }.
   api.post('/checks/:id', sameOrigin, smallJson, (req, res) => {
     const b = req.body;
-    if (!exact(b, ['decision', 'note']) || !['ok', 'return'].includes(b.decision) || (b.note !== undefined && typeof b.note !== 'string')) {
-      res.status(400).json({ error: 'refused', problems: ['送る形は { "decision": "ok" か "return", "note": "…" } です'] });
+    if (!exact(b, ['decision', 'note', 'reason']) || !['ok', 'return', 'unsuited'].includes(b.decision) || (b.note !== undefined && typeof b.note !== 'string') || (b.reason !== undefined && typeof b.reason !== 'string')) {
+      res.status(400).json({ error: 'refused', problems: ['送る形は { "decision": "ok" か "return" か "unsuited", "note": "…", "reason": "…" } です'] });
       return;
     }
     if (!ledger.getCheck(req.params.id)) {
@@ -854,7 +855,7 @@ export function createWeb({
       return;
     }
     try {
-      ledger.decideCheck(req.params.id, { decision: b.decision, note: b.note }, { actor: 'web', device: null });
+      ledger.decideCheck(req.params.id, { decision: b.decision, note: b.note, reason: b.reason }, { actor: 'web', device: null });
       res.json(withColors(checksOut()));
     } catch (err) {
       refused(res, err);
@@ -1249,7 +1250,7 @@ export function createWeb({
     const kinds = profileNames.map((name) => ({ name, human_led: home ? readProfileDefaults(home, name).human_led === true : false }));
     const lifeView = { life, places: where, limits, week, onboarding, profiles: kinds, defaults: { life: defaults.life, places: defaults.places, limits: defaults.limits, week: defaults.week } };
     const weekProfiles = week.slots.map((x) => x.profile).filter(Boolean);
-    res.json({ now: nowIso(), places, devices, apps, autonomy, life: lifeView, profiles: profileColors(home, [...profileNames, ...weekProfiles]) });
+    res.json({ now: nowIso(), places, devices, apps, autonomy, life: lifeView, profiles: profileColors(home, [...profileNames, ...weekProfiles]), logins: loginsOut() });
   });
 
   const profileOut = () => {
