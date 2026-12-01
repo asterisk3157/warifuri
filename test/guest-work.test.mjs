@@ -226,3 +226,39 @@ test('MCP guest start and close: the 下調べ is shown, but a guest is not aske
   assert.equal('prep_unrated' in closed.data, false);
   assert.doesNotMatch(closed.text, /rate_prep/);
 });
+
+test('MCP for_me: a guest reads what it may take, what it missed, its checks and the secretary\'s late replies', async (t) => {
+  const { ledger, ids, connect } = await serve(t, MUSE);
+  const muse = await connect('muse');
+  const first = await call(muse, 'for_me');
+  assert.equal(first.error, false, first.text);
+  assert.deepEqual(first.data.workable.map((x) => x.id), [ids.hobby2, ids.hobby]);
+  assert.deepEqual(first.data.missed, []);
+  assert.ok(first.data.rules.some((r) => r.includes('search と schedule')));
+  assert.ok(first.data.rules.some((r) => r.includes('ask_secretary')));
+
+  // A while later, both tasks are still there: they were missed. The 仕事 task is never named.
+  await new Promise((r) => setTimeout(r, 5));
+  const second = await call(muse, 'for_me', { since: first.data.now });
+  assert.deepEqual(second.data.missed.sort(), [ids.hobby, ids.hobby2].sort());
+  assert.match(second.data.notice, new RegExp(ids.hobby));
+  assert.doesNotMatch(JSON.stringify(second.data), new RegExp(ids.work));
+
+  // A request to the secretary that timed out gets its reply later, through for_me.
+  const W2 = { actor: 'device-key', device: 'muse' };
+  const thread = ledger.ensureThread('agent', W2);
+  ledger.addMessage(thread.id, { role: 'system', body: 'muse(外の AI)からの依頼: 木曜の夜に1時間', data: { request: { from: 'muse', text: '木曜の夜に1時間' } } }, W2);
+  ledger.addMessage(thread.id, { role: 'system', body: 'laptop のエージェントからの依頼: 別件', data: { request: { from: 'laptop', text: '別件' } } }, { actor: 'agent', device: 'laptop' });
+  ledger.addMessage(thread.id, { role: 'secretary', body: '木曜 19:00〜20:00 に入れました' }, { actor: 'secretary', device: 'secretary' });
+  const third = await call(muse, 'for_me', { since: first.data.now });
+  assert.equal(third.data.replies.length, 1);
+  assert.equal(third.data.replies[0].text, '木曜の夜に1時間');
+  assert.equal(third.data.replies[0].reply, '木曜 19:00〜20:00 に入れました');
+
+  // A since that is not a time is refused.
+  assert.equal((await call(muse, 'for_me', { since: 'きのう' })).error, true);
+
+  // An agent sees every workable task, the 仕事 one too.
+  const agent = await call(await connect('laptop'), 'for_me');
+  assert.ok(agent.data.workable.some((x) => x.id === ids.work));
+});

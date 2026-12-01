@@ -24,7 +24,7 @@ import {
   STATES, MODES, LOADS, ONLY_AT, BOOKING_KINDS, AUTONOMY_KINDS, AUTONOMY_LEVELS, AUTONOMY_OUTCOMES, REPORT_KINDS, REPORT_BODY_MAX, isValidId,
   ASK_QUESTIONS_MAX, ASK_HEADER_MAX, ASK_OPTIONS_MIN, ASK_OPTIONS_MAX, REPLY_OPTIONS_MAX, REPLY_OPTION_MAX, THREAD_OPTION, REPLY_CALENDAR_DAYS, REPLY_CALENDAR_MARKS,
 } from '../ledger/rules.mjs';
-import { LedgerError, CHECK_KINDS, REPORTS_DEFAULT, REPORTS_MAX, MESSAGES_DEFAULT, MESSAGES_MAX, ACTIVITY_MAX_DAYS, ACTIVITY_ITEMS_MAX, PREP_DAILY, PREP_RATINGS } from '../ledger/ledger.mjs';
+import { LedgerError, AGENT_THREAD, CHECK_KINDS, REPORTS_DEFAULT, REPORTS_MAX, MESSAGES_DEFAULT, MESSAGES_MAX, ACTIVITY_MAX_DAYS, ACTIVITY_ITEMS_MAX, PREP_DAILY, PREP_RATINGS } from '../ledger/ledger.mjs';
 import { comparablePath } from '../ledger/paths.mjs';
 import { createOAuth } from './oauth.mjs';
 import { scopedRegistrar, prepAllowed } from './scope.mjs';
@@ -120,7 +120,45 @@ function workableRules(guest) {
     '閉じるときは close に state: done と、1行の result と、成果の置き場所(artifacts。URL か warifuri:<id>)を渡します。自分の機器の中にしかない成果は、置き場所になりません。',
     '終わらないときは release に、どこで止めたかを next に1行書いて手放します。',
     '外の AI が閉じたタスクは、ユーザーの確認待ちに並びます。メールの送信、購入、公開など外に出る操作はせず、下書きまでにします。',
+    '提案、秘書への依頼、タスクを作る前に、search と schedule で同じ件がないかを見ます。メールで見つけた予約や予定は、たいてい台帳にもう入っています。',
+    '予定を入れる・動かすのは秘書です。自分でカレンダーに書かず、ask_secretary で、何に、どれくらいの長さ、いつまでに、希望の時間帯を渡して頼みます。返事が待ちになったら、for_me で後から受け取ります。',
   ];
+}
+
+// How long for_me looks back for the secretary's replies to this device's requests when no
+// since is given, and how many of the agents' thread's newest messages it reads.
+const FOR_ME_REPLIES_DAYS = 7;
+
+// The secretary's replies to the requests (ask_secretary) this device made, newest last: each
+// request with the secretary's messages that came after it in the agents' thread, before the next
+// request was answered. Only replies made after since (or in the last FOR_ME_REPLIES_DAYS days).
+// A request still unanswered is listed with reply null.
+function repliesFor(ledger, deviceName, since) {
+  const thread = ledger.getThread(AGENT_THREAD.kind);
+  if (!thread) return [];
+  const messages = ledger.listMessages(thread.id, { limit: MESSAGES_MAX });
+  const from = since ?? new Date(Date.now() - FOR_ME_REPLIES_DAYS * 864e5).toISOString();
+  const out = [];
+  let pending = [];
+  for (const m of messages) {
+    const request = m.role === 'system' ? m.data?.request : null;
+    if (request) {
+      if (request.from === deviceName) {
+        const item = { request_id: m.id, asked_at: m.created_at, text: request.text, task_id: request.task_id ?? null, reply: null, replied_at: null };
+        out.push(item);
+        pending.push(item);
+      }
+      continue;
+    }
+    if (m.role === 'secretary') {
+      for (const item of pending) {
+        item.reply = item.reply ? `${item.reply}\n${m.body}` : m.body;
+        item.replied_at = m.created_at;
+      }
+      pending = [];
+    }
+  }
+  return out.filter((i) => (i.replied_at ?? i.asked_at) >= from);
 }
 
 // Only the arguments that were given, so the ledger sees what the caller meant to change.
@@ -216,6 +254,43 @@ function buildServer(ledger, device, knowledge, thread = null, secretaryDevice =
       annotations: readOnly,
     },
     async () => result({ rules: workableRules(Boolean(device.scope)), tasks: ledger.workable() }),
+  );
+
+  tools.registerTool(
+    'for_me',
+    {
+      description:
+        'What waits for this device, in one read, for an AI outside that looks round at set times (such as a ' +
+        'heartbeat every 10 minutes): the tasks it may take now (workable), the ones that were already there at ' +
+        'since and are still not taken (missed: you saw them last time and did not take them; take them or say ' +
+        'why), the open 確認待ち (checks), and the secretary\'s replies to what this device asked with ask_secretary ' +
+        '(a reply that came after the request timed out is here). since: the now of your last for_me; keep the now ' +
+        'this returns and give it next time. rules says how to take, finish and report; read it every time.',
+      inputSchema: { since: z.string().optional() },
+      annotations: readOnly,
+    },
+    async ({ since }) => {
+      const at = new Date().toISOString();
+      let from = null;
+      if (since !== undefined) {
+        const t = Date.parse(since);
+        if (Number.isNaN(t)) return refusal(['since は、前回の for_me が返した now(ISO 8601 の日時)です']);
+        from = new Date(t).toISOString();
+      }
+      const workable = ledger.workable();
+      const missed = from === null ? [] : workable.filter((t) => (t.updated_at > t.created_at ? t.updated_at : t.created_at) < from).map((t) => t.id);
+      const counts = ledger.checkCounts();
+      return result({
+        now: at,
+        since: from,
+        rules: workableRules(Boolean(device.scope)),
+        workable,
+        missed,
+        ...(missed.length ? { notice: `前回の見回りからある、取ってよいタスクに手が付いていません: ${missed.join(', ')}。取るか、取らない理由を本人に伝えてください` } : {}),
+        checks: { open: counts.open, by_repo: counts.by_repo, items: ledger.listChecks() },
+        replies: repliesFor(ledger, device.name, from),
+      });
+    },
   );
 
   tools.registerTool(
