@@ -156,7 +156,7 @@ const GUARDS = {
     before: (ledger, scope, args, device) => {
       // A guest's checks are told to the person's conversations; a day's are limited, so it cannot fill them.
       const today = ledger.listChecks().concat(ledger.listChecks({ state: 'decided', limit: 500 }))
-        .filter((c) => c.device === device && ADDABLE.includes(c.kind) && Date.parse(c.created_at) > Date.now() - 86_400_000).length;
+        .filter((c) => c.device === device && ADDABLE.includes(c.kind) && Date.parse(c.created_at) > ledger.now().getTime() - 86_400_000).length;
       if (today >= GUEST_CHECKS_PER_DAY) return errorResult(`この鍵で確認待ちに足せるのは、1日 ${GUEST_CHECKS_PER_DAY} 件までです`);
       if (args.task_id !== undefined) return writeRefusal(ledger, scope, args.task_id, '確認待ちに足せません');
       return profileRefusal(scope, args.profile, '確認待ちに足せません');
