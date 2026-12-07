@@ -2,6 +2,7 @@
 
 import { h, s, skel, soonBadge, hhmm, mdw, dayStart, addDays, isoLocal, profileColor, tint, WEEKDAYS } from '../ui.js';
 import { renderRichNote } from '../md.js';
+import { parseRoute, renderRoute } from '../route.js';
 import { GOOGLE_G } from '../google-mark.js';
 
 const ROW = 52;
@@ -188,8 +189,8 @@ export function weekGrid({ from, days, shown, now, sel = null, onPick = null, ba
       h('div', { class: 'wf-grid wf-grid-body', style: { gridTemplateColumns: columns } }, h('div', { class: 'wf-hours' }, ...hours), ...cols)));
 }
 
-// The booking picked in the grid, in full, where today's list is: always the same five rows
-// (題名, 日時, 場所, メモ, 作成者), with a dash where there is nothing; then what it is for,
+// The booking picked in the grid, in full, where today's list is: the same rows each time
+// (題名, 日時, 場所, メモ, 作成者; a travel booking 題名, 日時, 経路), with a dash where there is nothing; then what it is for,
 // when it has a task, goal or habit.
 function detailCard(b, ctx) {
   const s = new Date(Date.parse(b.starts_at));
@@ -201,12 +202,16 @@ function detailCard(b, ctx) {
     ? `${short(s)}${+lastDay > +s ? `–${short(lastDay)}` : ''} 終日`
     : `${short(s)} ${fmt(s)}–${fmt(e)}`;
   const value = (v) => (v ? v : h('span', { class: 'wf-muted', text: '—' }));
+  // A travel booking shows its route in place of the note, when the note is a route; then the
+  // place and the organizer are left out (the secretary makes it, and the route says where to).
+  const route = b.kind === 'travel' ? parseRoute(b.note) : null;
   const rows = [
     ['題名', value(b.title)],
     ['日時', value(when)],
-    ['場所', value(b.location)],
-    ['メモ', b.note ? h('div', { class: 'wf-rich' }, ...renderRichNote(h, b.note)) : value(null)],
-    ['作成者', value(b.organizer)],
+    ...(route ? [] : [['場所', value(b.location)]]),
+    route ? ['経路', renderRoute(h, route)]
+      : ['メモ', b.note ? h('div', { class: 'wf-rich' }, ...renderRichNote(h, b.note)) : value(null)],
+    ...(route ? [] : [['作成者', value(b.organizer)]]),
     ...(b.task ? [['タスク', value(b.task.title)]] : []),
     ...(b.goal ? [['ゴール', value(b.goal.title)]] : []),
     ...(b.habit ? [['習慣', value(b.habit.title)]] : []),
