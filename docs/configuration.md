@@ -96,6 +96,11 @@ warifuri の設定とデータベースは、データのフォルダにまと�
 | `WARIFURI_MONITOR_ALIASES` | 監視の中で同じ機械が別の名前で呼ばれるときの対応。Proxmox の名前=node_exporter の名前を、カンマ区切りで書く(nas=nas-01) | なし |  |  | serve |
 | `WARIFURI_CAMERAS` | 部屋に置いたカメラ。表示名=URL#ストリームの名前 を、カンマ区切りで書く(部屋=http://192.0.2.10:1984#room)。URL は go2rtc の場所で、warifuri のサーバーから届く番地にする。映像は warifuri が中継し、ログインした人だけが Web 画面のカメラのタブで見られる。保存はしない | なし |  |  | serve |
 | `WARIFURI_CAMERA_AUTH` | カメラ(go2rtc)の Basic 認証。user:password の形で、すべてのカメラに使う。warifuri が中継するときだけ送り、ブラウザには渡さない | なし |  | 秘密 | serve |
+| `WARIFURI_DESK_MCP` | デスク(秘書がブラウザで調べものをする作業用の機械)のブラウザの道具(Playwright MCP)の場所。http://localhost:ポート/mcp の形で、ssh の転送などでこの機械の中に届くようにする。設定すると、秘書が desk の道具で用事を頼める。用事は、ブラウザの道具だけを持つ別の claude(作業役)が行う | なし |  |  | serve |
+| `WARIFURI_DESK_MODEL` | デスクの作業役の claude のモデル | `sonnet` |  |  | serve |
+| `WARIFURI_DESK_VNC` | デスクの画面(KasmVNC)の場所。http://127.0.0.1:ポート の形で、この機械の中に届くようにする。WARIFURI_DESK_OWNER_AUTH と WARIFURI_DESK_VIEWER_AUTH と一緒に設定すると、Web 画面のデスクのタブで画面を見て、引き継げる | なし |  |  | serve |
+| `WARIFURI_DESK_OWNER_AUTH` | デスクの画面(KasmVNC)の、操作できる利用者。user:password の形。本人がデスクを引き継いだときだけ使い、ブラウザには渡さない | なし |  | 秘密 | serve |
+| `WARIFURI_DESK_VIEWER_AUTH` | デスクの画面(KasmVNC)の、見るだけの利用者。user:password の形。ブラウザには渡さない | なし |  | 秘密 | serve |
 | `WARIFURI_DISCORD_TOKEN` | 秘書の質問、朝の報告、失敗を Discord に送るボットのトークン。ファイル(_FILE)なら、トークンだけか DISCORD_BOT_TOKEN= の1行を置く。WARIFURI_DISCORD_CHANNEL と一緒に設定すると送る | なし |  | 秘密 | serve、secretary |
 | `WARIFURI_DISCORD_CHANNEL` | 送る先の Discord のチャンネルの id。本人だけが見るチャンネルにする | なし |  |  | serve、secretary |
 | `WARIFURI_DISCORD_USER` | 本人の Discord のユーザーの id。質問と失敗のときにメンションし、Discord で話すときは、この人の書いたことだけを秘書に渡す | なし |  |  | serve、secretary |

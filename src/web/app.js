@@ -11,11 +11,12 @@ import secretary from './pages/secretary.js';
 import settings from './pages/settings.js';
 import knowledge from './pages/knowledge.js';
 import camera from './pages/camera.js';
+import desk from './pages/desk.js';
 
-const PAGES = { calendar, tasks, checks, server, secretary, knowledge, camera, settings };
+const PAGES = { calendar, tasks, checks, server, secretary, knowledge, camera, desk, settings };
 const NAME = location.pathname.split('/')[1] || 'calendar';
 const page = PAGES[NAME] ?? calendar;
-const TITLES = { calendar: 'カレンダー', tasks: 'タスク', checks: '確認待ち', server: 'サーバー', secretary: '秘書', knowledge: 'ナレッジ', camera: 'カメラ', settings: '設定' };
+const TITLES = { calendar: 'カレンダー', tasks: 'タスク', checks: '確認待ち', server: 'サーバー', secretary: '秘書', knowledge: 'ナレッジ', camera: 'カメラ', desk: 'デスク', settings: '設定' };
 const REFRESH_MS = 30_000;
 
 const nav = document.getElementById('wf-nav');
@@ -104,7 +105,8 @@ function renderNav() {
     navItem('knowledge', 'ナレッジ', 'knowledge'),
     // Only when cameras are set.
     state.about?.cameras || NAME === 'camera' ? navItem('camera', 'カメラ', 'camera') : null,
-    soonItem('デスク', 'desk'),
+    // Only when the desk's window is set; otherwise it is still to come.
+    state.about?.desk || NAME === 'desk' ? navItem('desk', 'デスク', 'desk') : soonItem('デスク', 'desk'),
     h('a', { class: 'wf-nav-item wf-nav-bottom', href: '/settings' }, icon('gear'), h('span', { text: '設定' })),
     card(),
   ].filter(Boolean));

@@ -26,6 +26,7 @@ const TOOL_STEPS = {
   free_time: ['search', '空き時間を探しました'],
   search: ['search', '探しました'],
   prep_candidates: ['search', '下調べの候補を探しました'],
+  desk: ['search', 'デスクのブラウザで調べました'],
   autonomy: ['read', '自律度を読みました'],
   reports: ['read', '報告を読みました'],
   github: ['read', 'GitHub の PR と Issue を読みました'],

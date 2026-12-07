@@ -78,6 +78,7 @@ import { createGoogle, googleConfig } from './calendar/google.mjs';
 import { createCalendarWatch, NOTIFY_PATH } from './calendar/watch.mjs';
 import { login as googleLogin } from './calendar/login.mjs';
 import { createYahooSearch } from './transit/yahoo.mjs';
+import { createDesk } from './desk/desk.mjs';
 
 const VERSION = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 
@@ -505,6 +506,8 @@ function runServe(args) {
   // The conversation on the 秘書 screen, when the secretary is on (the same check as its clock).
   const chat = createChat(ledger, cfg, { log: (line) => process.stdout.write(`warifuri: ${line}\n`) });
   const watch = startCalendarWatch(cfg, chat, ledger);
+  // デスク: the secretary's errands in the work machine's browser, and its window on the Web screens.
+  const desk = createDesk({ home: cfg.home, env: values, log: (line) => process.stdout.write(`warifuri: ${line}\n`) });
   let server;
   try {
     server = createServer({
@@ -521,6 +524,8 @@ function runServe(args) {
       cameraAuth: values.WARIFURI_CAMERA_AUTH ?? null,
       prepDaily: Number(values.WARIFURI_PREP_DAILY),
       transit: values.WARIFURI_TRANSIT === 'yahoo' ? createYahooSearch({ log: (line) => process.stdout.write(`warifuri: ${line}\n`) }) : null,
+      // デスク: the secretary's errands in the work machine's browser, and its window on the Web screens.
+      desk,
     });
   } catch (err) {
     chat.stop();
@@ -551,6 +556,7 @@ function runServe(args) {
       process.stdout.write(`warifuri: web screens at ${base}/calendar; log in once with this URL (single use, 15 minutes):\n`);
       process.stdout.write(`warifuri:   ${base}/web/login#token=${server.web.issueLogin()}\n`);
     }
+    if (desk) process.stdout.write(`warifuri: desk: errands ${desk.tool ? 'on' : 'off (no WARIFURI_DESK_MCP, or no claude)'}, window ${desk.window ? 'on' : 'off'}\n`);
     // Messages sent before a restart and not answered yet get their reply now.
     chat.kickAll();
     watch?.start();
@@ -562,6 +568,7 @@ function runServe(args) {
     watch?.stop();
     sched?.stop();
     chat.stop();
+    desk?.stop();
     server.close(() => {
       ledger.close();
       process.stdout.write('warifuri: stopped\n');

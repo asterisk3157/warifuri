@@ -187,6 +187,38 @@ WARIFURI_TRANSIT=yahoo
 
 駅のある場所の予定がある日について、秘書に時間割を聞きます。`timetable` の `travel` に `route` と `note` が付いていれば、検索できています。読めなかったときは、サーバーのログに「Yahoo!乗換案内を検索できませんでした」と出て、移動は `places.travel` の時間に戻ります。
 
+## デスク(秘書がブラウザで調べる)
+
+秘書が、ページを開かないと分からないこと(駅からの徒歩の分、営業時間など)を、作業用の機械の Chrome で調べます。秘書はブラウザを自分では操作せず、ブラウザの道具だけを持つ別の claude(作業役)に用事を1つ頼み、報告を受け取ります。Web 画面のデスクのタブでは、その画面を見て、引き継げます。
+
+### 1. 作業用の機械の用意
+
+デスクトップと Chrome がある機械に、次の2つを置きます。warifuri のサーバーからは、ssh の転送などで、この機械の中(ループバック)に届くようにします。
+
+- ブラウザの道具: [Playwright MCP](https://github.com/microsoft/playwright-mcp) を HTTP で動かし、その Chrome につなぎます。
+- 画面: [KasmVNC](https://github.com/kasmtech/KasmVNC)。操作できる利用者と、見るだけの利用者を作ります。
+
+作業役は、送信、投稿、購入、削除、ログインをしません。ログインが要るサイトを使うときは、ユーザーが先にデスクを引き継いで、その Chrome でログインしておきます。
+
+### 2. warifuri への受け渡し
+
+サーバーの `warifuri.env` と `secrets.env` に書き、`warifuri serve` を起動し直します。
+
+```
+# warifuri.env
+WARIFURI_DESK_MCP=http://localhost:8932/mcp
+WARIFURI_DESK_VNC=http://127.0.0.1:8445
+# secrets.env
+WARIFURI_DESK_OWNER_AUTH=owner:<パスワード>
+WARIFURI_DESK_VIEWER_AUTH=viewer:<パスワード>
+```
+
+`WARIFURI_DESK_MCP` だけなら、秘書は調べられますが、画面のタブは出ません。画面の3つだけなら、画面だけが出ます。作業役は、サーバーの `claude` で動きます。状態と報告は、データのディレクトリの `desk/` に置きます(報告は7日でごみ箱へ)。
+
+### 3. 動作の確認
+
+秘書に「新宿駅から東京都庁まで徒歩何分か調べて」と頼みます。秘書が `desk` の道具を呼び、デスクのタブで Chrome が Google マップを開くのが見えれば、つながっています。ユーザーが「引き継ぐ」を押すと、作業役は止まり、マウスとキーボードで操作できます。「秘書に返す」で戻します。
+
 ## Discord
 
 秘書の質問、朝の報告、秘書の失敗を、Discord のチャンネルに送ります。朝の報告には、1週間のカレンダーの画像も付きます(サーバーの PC に `rsvg-convert` が要ります。Debian や Ubuntu なら `librsvg2-bin`)。秘書の画面を開いていなくても、判断が要ることに気づけます。夜の時間帯に起きたことは、夜が明けてからまとめて送ります。
