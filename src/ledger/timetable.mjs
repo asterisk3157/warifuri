@@ -187,13 +187,21 @@ const localDayOf = (n) => {
 // with none, there is no way from or to home). Each booking with a place that differs from
 // where the person was before it gets the way there right before it; after the last booking
 // away from home, the way back. A way that would start before the booking before it ends is
-// cut to start then (short: true). Returns [{ title, from, to, starts_at, ends_at, minutes,
-// short? , before: booking id | null, after: booking id | null }] by start.
-export function planTravel({ bookings, places = [], travel = [], fromMs, toMs }) {
+// cut to start then (short: true). A booking's location that is not a place's name but
+// starts with one (国際会議場 A棟 starts with 国際会議場) is that place; the longest name
+// wins. Only the start: 東京大学 is not 大学, and ラーメン家 is not 家.
+// ways: (optional) { from, to, by, at } => { minutes?, route?, note? } | undefined, the way
+// searched by transit (src/transit/route.mjs): by 'arrive' at the start of the booking it leads
+// to, by 'depart' at the end of the last booking (the way home). Its minutes take the place of
+// places.travel; route and note go on the way. Returns [{ title, from, to, starts_at, ends_at,
+// minutes, short?, route?, note?, before: booking id | null, after: booking id | null }] by start.
+export function planTravel({ bookings, places = [], travel = [], fromMs, toMs, ways = () => undefined }) {
   const home = [...homeNames(places)][0] ?? null;
+  const names = (places ?? []).map((p) => p?.name).filter(Boolean).sort((a, b) => b.length - a.length);
+  const named = (loc) => (names.includes(loc) ? loc : names.find((n) => loc.startsWith(n)) ?? loc);
   const items = bookings
     .filter((b) => b.kind !== 'travel' && placeOf(b) !== null)
-    .map((b) => ({ id: b.id ?? null, s: ms(b.starts_at), e: ms(b.ends_at), place: placeOf(b) }))
+    .map((b) => ({ id: b.id ?? null, s: ms(b.starts_at), e: ms(b.ends_at), place: named(placeOf(b)) }))
     .filter((b) => b.s >= fromMs && b.s < toMs)
     .sort((a, b) => a.s - b.s || a.e - b.e);
   const out = [];
@@ -207,20 +215,25 @@ export function planTravel({ bookings, places = [], travel = [], fromMs, toMs })
     let prevId = null;
     for (const x of items.filter((y) => localDayOf(y.s) === day)) {
       if (prev !== null && x.place !== prev) {
-        const m = travelMinutes(prev, x.place, travel);
-        if (m) push(prev, x.place, Math.max(x.s - m * MIN, prevEnd), x.s, m, { before: prevId, after: x.id });
+        const w = ways({ from: prev, to: x.place, by: 'arrive', at: x.s });
+        const m = w?.minutes ?? travelMinutes(prev, x.place, travel);
+        if (m) push(prev, x.place, Math.max(x.s - m * MIN, prevEnd), x.s, m, { ...extraOf(w), before: prevId, after: x.id });
       }
       prev = x.place;
       prevEnd = Math.max(prevEnd, x.e);
       prevId = x.id;
     }
     if (home !== null && prev !== null && prev !== home) {
-      const m = travelMinutes(prev, home, travel);
-      if (m) push(prev, home, prevEnd, prevEnd + m * MIN, m, { before: prevId, after: null });
+      const w = ways({ from: prev, to: home, by: 'depart', at: prevEnd });
+      const m = w?.minutes ?? travelMinutes(prev, home, travel);
+      if (m) push(prev, home, prevEnd, prevEnd + m * MIN, m, { ...extraOf(w), before: prevId, after: null });
     }
   }
   return out.sort((a, b) => a.starts_at.localeCompare(b.starts_at));
 }
+
+// What a searched way adds to the way put: its route and the note for the calendar.
+const extraOf = (w) => ({ ...(w?.route ? { route: w.route } : {}), ...(w?.note ? { note: w.note } : {}) });
 
 // A span as the person reads it: 11/16(月) 10:00〜11:00.
 const WEEKDAY = ['日', '月', '火', '水', '木', '金', '土'];
@@ -265,7 +278,8 @@ function movedByPerson(ledger, id) {
 // [{ kind, booking_id, task_id?, title, before, after, line }]; left the drafted tasks that got
 // no block, then the tasks with no estimate; habits_left the habits of those days that fit
 // nowhere.
-export function timetableFor(ledger, { from, to, replan = false } = {}) {
+// ways: as planTravel takes it (the ways searched by transit), or none.
+export function timetableFor(ledger, { from, to, replan = false, ways } = {}) {
   const now = ledger.now();
   const nowMs = now.getTime();
   if (from === undefined) {
@@ -322,7 +336,7 @@ export function timetableFor(ledger, { from, to, replan = false } = {}) {
   const oursByStart = (b) => ms(b.starts_at) >= Math.max(nowMs, fromMs) && ms(b.starts_at) < toMs;
 
   // 移動: the ways the bookings with a place call for, and the travel bookings already there.
-  const wantTravel = planTravel({ bookings: whole, places: settings.places.places, travel: settings.places.travel, fromMs, toMs })
+  const wantTravel = planTravel({ bookings: whole, places: settings.places.places, travel: settings.places.travel, fromMs, toMs, ways })
     .filter(oursByStart);
   const oldTravel = whole.filter((b) => b.kind === 'travel' && oursByStart(b));
   const sameSpan = (a, b) => ms(a.starts_at) === ms(b.starts_at) && ms(a.ends_at) === ms(b.ends_at);

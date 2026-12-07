@@ -315,6 +315,13 @@ export const SETTINGS = [
     check: (v) => (/^\d+$/.test(v) && Number(v) <= 100 ? null : 'must be a whole number from 0 to 100'),
   },
   {
+    name: 'WARIFURI_TRANSIT',
+    about: '移動の予定の経路を電車で調べる。yahoo にすると、時間割が、最寄り駅(places の station)のある場所どうしの移動を Yahoo!乗換案内で検索し、予定に間に合う電車の時刻と乗り換えを使う。検索は時間割を作るたびに移動1件につき1回で、結果は6時間おぼえておく。読めなかったときは設定の移動時間に戻す',
+    def: 'off',
+    commands: ['serve'],
+    check: (v) => (v === 'yahoo' || v === 'off' ? null : 'must be yahoo or off'),
+  },
+  {
     name: 'WARIFURI_MONITOR_URL',
     about: '自宅サーバーの監視(Prometheus)の URL。設定すると、サーバーの画面のパフォーマンスと一覧が使える。http か https で始まり、道を含まない',
     commands: ['serve'],

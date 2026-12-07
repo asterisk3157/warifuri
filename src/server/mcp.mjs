@@ -37,6 +37,7 @@ import { githubItems, githubMergedOpen, githubPolicy, GITHUB_KINDS, GITHUB_STATE
 import { readSettings, writeSettings, weekBands, LIMIT_DEFAULTS } from '../ledger/settings.mjs';
 import { freeTimeFor, bookingPlaceProblems, FREE_TIME_MAX_DAYS } from '../ledger/freetime.mjs';
 import { timetableFor, TIMETABLE_MAX_DAYS } from '../ledger/timetable.mjs';
+import { collectWays, searchWays, waysFrom } from '../transit/route.mjs';
 import {
   readContext, writeNote, noteRecordChanges, secretaryConfigured, finishPeopleImport, readProfileDefaults, writeProfileDefaults, profileFolders, PROFILE_FIELDS, RECORD_TEXT_CHARS,
   profileContents, renameProfileFolder, retireProfileFolder,
@@ -226,7 +227,8 @@ const clearable = z.string().nullable().optional();
 // is off, or undefined to let any device call the secretary's tools. chat: the conversation
 // with the secretary (for ask_secretary), or null.
 // prepDaily: how many 下調べ a device should write in a day (WARIFURI_PREP_DAILY).
-function buildServer(ledger, device, knowledge, thread = null, secretaryDevice = undefined, chat = null, { prepDaily } = {}) {
+// transit: the search of the ways by train (src/transit; WARIFURI_TRANSIT), or null.
+function buildServer(ledger, device, knowledge, thread = null, secretaryDevice = undefined, chat = null, { prepDaily, transit = null } = {}) {
   const server = new McpServer({ name: 'warifuri', version: VERSION });
   const readOnly = { readOnlyHint: true, openWorldHint: false };
   const write = { readOnlyHint: false, destructiveHint: false, openWorldHint: false };
@@ -558,12 +560,15 @@ function buildServer(ledger, device, knowledge, thread = null, secretaryDevice =
         'duties: only one spare block (spare: true) a Sunday, for a task that would otherwise miss a due date within 4 days of it. ' +
         'Travel (移動): when bookings at different places (location) follow one another in a day, the way between them ' +
         '(places.travel) goes right before the booking it leads to, from home before the first and back home after the last; ' +
-        'a way of 0 minutes puts nothing. replan: true lets the task bookings warifuri made in the period (from now on, not ' +
+        'a way of 0 minutes puts nothing. A location that starts with a place\'s name is that place. When the server searches transit ' +
+        '(WARIFURI_TRANSIT) and both places have a station, the way is the train found (arriving by the booking, or leaving after ' +
+        'the last one), with the minutes on foot; it then carries route (the train as data) and note (the route as text, with the ' +
+        'link to the search): put note in the booking and in the calendar event\'s description. replan: true lets the task bookings warifuri made in the period (from now on, not ' +
         'moved by the person in the calendar) move; fixed bookings never move; the oldest bookings are kept first and the ' +
         'newest go first when a task would miss its due date. Returns { from, to, limits, blocks: [{ kind (task or habit), ' +
         'task_id or habit_id, title, goal, profile, due, human_led, starts_at, ends_at, minutes, booking_id?, spare? }] (booking_id: ' +
         'move that booking here with book and its id; without it, a new booking), travel: [{ title, from, to, starts_at, ' +
-        'ends_at, minutes, short?, booking_id? }] (book as kind travel; short: the way does not fit before the booking), ' +
+        'ends_at, minutes, short?, route?, note?, booking_id? }] (book as kind travel with note; short: the way does not fit before the booking), ' +
         'unbook: [{ booking_id, kind, title, starts_at, ends_at }] (warifuri\'s bookings no longer needed), changes: [{ kind, ' +
         'booking_id, task_id?, title, before, after, line }] (each booking put, moved or taken away, with a line to show ' +
         'the person), left: [{ task_id, title, left_min, reason, misses_due? }] (tasks that got no block, and tasks with no ' +
@@ -572,7 +577,14 @@ function buildServer(ledger, device, knowledge, thread = null, secretaryDevice =
       inputSchema: { from: z.string().min(1).optional(), to: z.string().min(1).optional(), replan: z.boolean().optional() },
       annotations: readOnly,
     },
-    guarded(async ({ from, to, replan }) => result(timetableFor(ledger, { from, to, replan }))),
+    guarded(async ({ from, to, replan }) => {
+      if (!transit) return result(timetableFor(ledger, { from, to, replan }));
+      // Two passes: the first asks which ways to search, the second reads what was found.
+      const questions = [];
+      timetableFor(ledger, { from, to, replan, ways: collectWays(questions) });
+      const answers = await searchWays(questions, readSettings(ledger).places.places, transit);
+      return result(timetableFor(ledger, { from, to, replan, ways: waysFrom(answers) }));
+    }),
   );
 
   tools.registerTool(
@@ -1744,10 +1756,12 @@ function registerWriteTools(server, ledger, device, { write, writer, knowledge, 
     'settings',
     "Read or write the person's own settings that scheduling uses. With no section given it only reads, returning " +
       'life, places, limits, calendar, week, onboarding and github with defaults filled in (defaults lists the fields still unset). life: { rules: [one-line ' +
-      'text] } for sleep, meals and fixed commitments, as plain rules. places: { places: [{ name, note, home }], travel: ' +
+      'text] } for sleep, meals and fixed commitments, as plain rules. places: { places: [{ name, note, home, station, walk_minutes }], travel: ' +
       '[{ from, to, minutes }] } for the physical places the person goes to and the travel time between two of them ' +
       '(both ways; not the working folders of the places tool); home: true marks home, where work that needs the home ' +
-      'network (only_at home) can be done. life and places are replaced as given. limits: ' +
+      'network (only_at home) can be done; station is the nearest station as a transit search takes it, and walk_minutes ' +
+      'the minutes on foot between it and the place (the way between two places with a station is searched when the server ' +
+      'has WARIFURI_TRANSIT). life and places are replaced as given. limits: ' +
       `{ day_max_hours (default ${d.day_max_hours}), block_min_minutes (${d.block_min_minutes}), block_max_minutes ` +
       `(${d.block_max_minutes}), earliest ('${d.earliest}'), latest ('${d.latest}') }, times as HH:MM; only the fields ` +
       'given change, null puts one back to its default. Limits are the person\'s to change: write them only when the ' +
@@ -2030,6 +2044,7 @@ export function createApp({
   cameras = [],
   cameraAuth = null,
   prepDaily,
+  transit = null,
   log = (line) => process.stderr.write(`${line}\n`),
 }) {
   const app = express();
@@ -2046,7 +2061,7 @@ export function createApp({
   }
   const knowledge = home ? { home, secretary } : null;
   const mcp = (req, res) =>
-    handleMcp(ledger, knowledge, req, res, secretaryDevice, chat, { prepDaily }).catch((err) => {
+    handleMcp(ledger, knowledge, req, res, secretaryDevice, chat, { prepDaily, transit }).catch((err) => {
       log(`warifuri: /mcp failed: ${err.message}`);
       if (!res.headersSent) {
         res.status(500).json({ jsonrpc: '2.0', error: { code: -32603, message: 'Internal error' }, id: null });
