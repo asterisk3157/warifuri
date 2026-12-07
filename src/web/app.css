@@ -1152,3 +1152,16 @@ button.wf-allday-ev { border: none; font: inherit; font-size: 13px; font-weight:
 .wf-desk-line span:last-child { color: var(--ink); overflow-wrap: anywhere; }
 .wf-desk-act { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .wf-desk-hint { margin: 0; font-size: 13px; color: var(--sub); }
+
+/* The route of a travel booking in the detail of the calendar (route.js). */
+.wf-route-facts { margin: 0 0 6px; color: var(--sub); font-size: 13px; }
+.wf-route-stops { list-style: none; margin: 0; padding: 0; }
+.wf-route-stops li { display: grid; grid-template-columns: 3.2em minmax(0, 1fr) auto; column-gap: 8px; align-items: baseline; }
+.wf-route-time { font-variant-numeric: tabular-nums; }
+.wf-route-station { font-weight: 600; }
+.wf-route-end .wf-route-station { font-weight: 700; }
+.wf-route-dep { color: var(--sub); font-size: 13px; font-variant-numeric: tabular-nums; }
+.wf-route-ride .wf-route-time { color: var(--sub); text-align: center; }
+.wf-route-line { grid-column: 2 / 4; color: var(--sub); font-size: 13px; padding: 1px 0 3px; }
+.wf-route-note { margin: 6px 0 0; color: var(--sub); font-size: 13px; }
+.wf-route-note a { color: var(--accent); }
