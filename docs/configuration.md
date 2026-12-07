@@ -90,6 +90,7 @@ warifuri の設定とデータベースは、データのフォルダにまと�
 | `WARIFURI_SECRETARY_DEVICE` | 秘書が書くときのデバイスの名前。同じ名前のデバイスがほかで使われているときに変える | `secretary` |  |  | serve、secretary |
 | `WARIFURI_SECRETARY_CONNECTORS` | claude.ai のコネクタ(Gmail、カレンダーなど)を秘書にも使わせるか。既定の off では、claude を ENABLE_CLAUDEAI_MCP_SERVERS=false で起こす。カレンダーを渡すときだけ、考えたうえで on にする | `off` |  |  | serve、secretary |
 | `WARIFURI_PREP_DAILY` | 1台のデバイスが1日に書く下調べの数の目安。prep_candidates が今日の残りを返し、超えたら「今日はここまで」と伝える。止めはしない | `8` |  |  | serve |
+| `WARIFURI_TRANSIT` | 移動の予定の経路を電車で調べる。yahoo にすると、時間割が、最寄り駅(places の station)のある場所どうしの移動を Yahoo!乗換案内で検索し、予定に間に合う電車の時刻と乗り換えを使う。検索は時間割を作るたびに移動1件につき1回で、結果は6時間おぼえておく。読めなかったときは設定の移動時間に戻す | `off` |  |  | serve |
 | `WARIFURI_MONITOR_URL` | 自宅サーバーの監視(Prometheus)の URL。設定すると、サーバーの画面のパフォーマンスと一覧が使える。http か https で始まり、道を含まない | なし |  |  | serve |
 | `WARIFURI_MONITOR_STEP` | サーバーの画面のグラフの点の間隔(秒)。監視(Prometheus)が自分のスクレイプ間隔を答えるときは、そちらを使う。答えないときだけ、この値を使う | `5` |  |  | serve |
 | `WARIFURI_MONITOR_ALIASES` | 監視の中で同じ機械が別の名前で呼ばれるときの対応。Proxmox の名前=node_exporter の名前を、カンマ区切りで書く(nas=nas-01) | なし |  |  | serve |

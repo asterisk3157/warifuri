@@ -21,6 +21,8 @@ export const RULE_MAX = 200;
 export const PLACES_MAX = 50;
 export const PLACE_NAME_MAX = 40;
 export const PLACE_NOTE_MAX = 200;
+// The most minutes on foot between a place and its station.
+export const WALK_MAX = 120;
 export const SKIP_MAX = 50;
 export const SKIP_TITLE_MAX = 100;
 export const SKIP_CALENDAR_MAX = 200;
@@ -95,9 +97,12 @@ function checkLife(value, problems) {
   return { rules: value.rules.map((r, i) => line(r, `life.rules の ${i + 1} 件目`, RULE_MAX, problems)) };
 }
 
-// places: { places: [{ name, note?, home? }], travel: [{ from, to, minutes }] }. home: true
+// places: { places: [{ name, note?, home?, station?, walk_minutes? }], travel: [{ from, to, minutes }] }. home: true
 // marks a place as home (家: where the work that needs the home network, such as a company VPN,
-// can be done; whereabouts.mjs); it is kept only when true. A travel time names two of the
+// can be done; whereabouts.mjs); it is kept only when true. station: the nearest station, as a
+// transit search takes it (中野), and walk_minutes the minutes on foot between it and the place
+// (0 when left out); with WARIFURI_TRANSIT, the way between two places with a station is
+// searched (src/transit) instead of taken from travel. A travel time names two of the
 // places and holds both ways, so a pair is given once.
 function checkPlaces(value, current, problems) {
   if (!isObject(value)) return refuse(problems, 'places は { places: [...], travel: [...] } の形です');
@@ -113,13 +118,22 @@ function checkPlaces(value, current, problems) {
         problems.push(`${label}は { name, note, home } の形です`);
         return null;
       }
-      unknownKeys(p, ['name', 'note', 'home'], `${label}`, problems);
+      unknownKeys(p, ['name', 'note', 'home', 'station', 'walk_minutes'], `${label}`, problems);
       const name = line(p.name, `${label}の name `, PLACE_NAME_MAX, problems);
       if (name !== null && seen.has(name)) problems.push(`場所 ${name} が2回あります`);
       seen.add(name);
       const note = p.note === undefined || p.note === null ? undefined : line(p.note, `${label}の note `, PLACE_NOTE_MAX, problems);
       if (p.home !== undefined && p.home !== null && typeof p.home !== 'boolean') problems.push(`${label}の home は true か false です`);
-      return { name, ...(note === undefined ? {} : { note }), ...(p.home === true ? { home: true } : {}) };
+      const station = p.station === undefined || p.station === null ? undefined : line(p.station, `${label}の station `, PLACE_NAME_MAX, problems);
+      const walk = p.walk_minutes;
+      if (walk !== undefined && walk !== null && (!Number.isInteger(walk) || walk < 0 || walk > WALK_MAX)) {
+        problems.push(`${label}の walk_minutes は 0 から ${WALK_MAX} までの整数(分)です`);
+      }
+      if (walk !== undefined && walk !== null && station === undefined) problems.push(`${label}の walk_minutes は、station と一緒に書きます`);
+      return {
+        name, ...(note === undefined ? {} : { note }), ...(p.home === true ? { home: true } : {}),
+        ...(station === undefined ? {} : { station }), ...(Number.isInteger(walk) && walk > 0 ? { walk_minutes: walk } : {}),
+      };
     });
   }
   if (value.travel !== undefined) {

@@ -77,6 +77,7 @@ import { JOBS, CHAT_JOBS } from './secretary/schedule.mjs';
 import { createGoogle, googleConfig } from './calendar/google.mjs';
 import { createCalendarWatch, NOTIFY_PATH } from './calendar/watch.mjs';
 import { login as googleLogin } from './calendar/login.mjs';
+import { createYahooSearch } from './transit/yahoo.mjs';
 
 const VERSION = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 
@@ -519,6 +520,7 @@ function runServe(args) {
       cameras: parseCameras(values.WARIFURI_CAMERAS).cameras,
       cameraAuth: values.WARIFURI_CAMERA_AUTH ?? null,
       prepDaily: Number(values.WARIFURI_PREP_DAILY),
+      transit: values.WARIFURI_TRANSIT === 'yahoo' ? createYahooSearch({ log: (line) => process.stdout.write(`warifuri: ${line}\n`) }) : null,
     });
   } catch (err) {
     chat.stop();
