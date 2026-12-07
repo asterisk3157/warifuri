@@ -293,11 +293,12 @@ GitHub の PR と Issue の状態を、データベースの `github_items` の�
 | `ask` | 本人に質問を出す。Claude Code の AskUserQuestion と同じ形で、1〜4問、1問ごとにラベル(12字まで)、問い、選択肢2〜4個(名前と説明、おすすめを先頭に)、複数選択の印。「その他」の自由欄は画面がいつも足す。問いには、自律度の種類、ゴールかタスク、答え待ちの案を付けられる。出る先は、秘書がいま話している会話(スレッドの中ならそのスレッド) | 秘書 |
 | `reply_options` | いま書いている返事の下に、返事の候補のボタンを1〜2個付ける(30字まで、おすすめが先)。押すと、その言葉が本人の発言として送られる。「スレッドで話す」は、送らずにその返事からスレッドを開く | 秘書 |
 | `show_calendar` | いま書いている返事の下に、カレンダーの画像を出す(14日まで)。変えた予定(`marks`、20個まで)を枠線で目立たせる。画像は開いたときの予定で描く | 秘書 |
+| `desk` | デスク(作業用の機械の Chrome)に、ブラウザの用事を1つ頼み、報告を待つ。用事は、ブラウザの道具だけを持つ別の claude(作業役)が新しいタブで行い、送信、投稿、購入、削除、ログインはしない。`minutes` は時間の上限(既定5分、15分まで)。本人がデスクを操作しているあいだは断る。`WARIFURI_DESK_MCP` を設定したサーバーにだけある | 秘書 |
 | `proposals` | 案を読む。既定では、本人が了承か直して了承をして、まだ行っていないもの(`to_do`)を古い順に返す。`open` で答え待ち、`recent` で新しい順にすべて | 秘書 |
 | `proposal_done` | 了承された案を行ったと印を付け、何をしたかを1行残す。印のある案は `to_do` に出ない | 秘書 |
 | `withdraw_proposal` | 答えのないまま日の過ぎた案や、もう行えない了承済みの案を、本人に聞かずに取り下げる(状態 `withdrawn`、理由の既定は「期限切れ」)。自律度には数えない。その案だけを聞いていた答え待ちの質問も一緒に取り下げる | 秘書 |
 
-秘書の報告、案、質問、自律度を書くツール(`report`、`propose`、`proposal_done`、`withdraw_proposal`、`ask`、`reply_options`、`show_calendar`、`autonomy_outcome`、`autonomy_set`)と、ナレッジを整理するツール(`sort_inbox`、`split_knowledge`、`mark_stale`、`finish_people_import`)、GitHub のコピーを読む `github` は、秘書のデバイス(`WARIFURI_SECRETARY_DEVICE`)からの呼び出しだけを受けつけます。ほかのデバイスからの呼び出しと、秘書を有効にしていないときの呼び出しは断ります。秘書とエージェントの役割の分け方を、手引きの決まりではなくサーバーで守るためです。読むツール(`reports`、`proposals`、`autonomy`)は、どのデバイスからも使えます。`board` は、秘書が有効かどうかを `secretary`(`on` か `off`)で返し、warifuri のスキルはそれを見て、全体の整理を秘書に譲ります。
+秘書の報告、案、質問、自律度を書くツール(`report`、`propose`、`proposal_done`、`withdraw_proposal`、`ask`、`reply_options`、`show_calendar`、`autonomy_outcome`、`autonomy_set`)と、ナレッジを整理するツール(`sort_inbox`、`split_knowledge`、`mark_stale`、`finish_people_import`)、GitHub のコピーを読む `github`、デスクに用事を頼む `desk` は、秘書のデバイス(`WARIFURI_SECRETARY_DEVICE`)からの呼び出しだけを受けつけます。ほかのデバイスからの呼び出しと、秘書を有効にしていないときの呼び出しは断ります。秘書とエージェントの役割の分け方を、手引きの決まりではなくサーバーで守るためです。読むツール(`reports`、`proposals`、`autonomy`)は、どのデバイスからも使えます。`board` は、秘書が有効かどうかを `secretary`(`on` か `off`)で返し、warifuri のスキルはそれを見て、全体の整理を秘書に譲ります。
 
 予定のツール(`book`、`unbook`)も、秘書が動いているときは秘書のデバイスだけが使えます(原則23)。ほかのデバイスからの呼び出しは断り、`ask_secretary` で秘書に頼むよう返します。秘書が動いているとは、秘書のデバイスがあり(`warifuri secretary enable` をした)、秘書の会話が答えられる(`WARIFURI_SECRETARY=on` で `claude` がある)ことです。動いていなければ、予定のツールはどのデバイスからも使え、`ask_secretary` は断ります。どちらの手段もない状態にはなりません。`board` の `secretary` も、この意味で `on` か `off` を返します。
 
@@ -428,7 +429,7 @@ warifuri サーバーに届かないときも、作業は止めません。タ�
 
 ### Web 画面
 
-warifuri サーバーは、データベースをブラウザで読むための画面も出します。カレンダー(`/calendar`)、タスク(`/tasks`)、確認待ち(`/checks`)、サーバー(`/server`)、秘書(`/secretary`)、ナレッジ(`/knowledge`)、設定(`/settings`)の7つで、`/` はカレンダーに移ります。画面のファイルはパッケージの `src/web/` にあり、組み立ての手順は要りません。
+warifuri サーバーは、データベースをブラウザで読むための画面も出します。カレンダー(`/calendar`)、タスク(`/tasks`)、確認待ち(`/checks`)、サーバー(`/server`)、秘書(`/secretary`)、ナレッジ(`/knowledge`)、設定(`/settings`)の7つで、`/` はカレンダーに移ります。カメラ(`/camera`)はカメラを、デスク(`/desk`)はデスクの画面を設定したときだけ出ます。デスクのタブは、作業用の機械の画面(KasmVNC)を `/web/desk/` に中継して見せ、ふだんは見るだけの利用者で、「引き継ぐ」を押したあいだだけ操作できる利用者でつなぎます。引き継ぐと、動いている作業役は止まります。画面のファイルはパッケージの `src/web/` にあり、組み立ての手順は要りません。
 
 サーバーの画面(`/server`)は、タスクマネージャーの形で、3つのタブを持ちます。
 

@@ -41,6 +41,7 @@ import { profileDir, profileName, readContext, readProfileDefaults, profileFolde
 import { rateLimit } from './limit.mjs';
 import { cleanClientName } from './oauth.mjs';
 import { createCameraRelay, cameraView } from './camera-relay.mjs';
+import { upstreamPath, isWindowApi } from '../desk/relay.mjs';
 
 // Pictures a sent message shows in its bubble; other files show only their name.
 // How long the numbers of the home lab's monitoring are kept before asking again.
@@ -306,6 +307,8 @@ function notice(res, status, title, text, link) {
 
 export const REPOSITORY_URL = 'https://github.com/asterisk3157/warifuri';
 export const PUBLIC_PAGES = ['/about', '/privacy'];
+// Where the work machine's window (デスク) is passed on.
+export const DESK_PREFIX = '/web/desk';
 
 // How the operator is reached on /privacy: a link for a URL or a mail address, else the text.
 function contactHtml(contact) {
@@ -377,6 +380,7 @@ export function createWeb({
   monitor = null,
   cameras = [],
   cameraAuth = null,
+  desk = null,
   limit = { max: 600, windowMs: 60_000 },
   now = Date.now,
   startedAt = now(),
@@ -475,8 +479,10 @@ export function createWeb({
   // Pages: the same shell for each; the script reads the path. カメラ is there only when cameras
   // are set. Every page then may frame this origin, since moving between the tabs does not load
   // a new page: a page opened at カレンダー keeps its policy when the person opens カメラ.
-  const cameraCsp = pageCsp(cameras.length > 0);
-  for (const p of cameras.length ? [...PAGES, 'camera'] : PAGES) {
+  // デスク likewise, only when its window is set (src/desk), and it frames this origin too.
+  const deskWindow = Boolean(desk?.window);
+  const cameraCsp = pageCsp(cameras.length > 0 || deskWindow);
+  for (const p of [...PAGES, ...(cameras.length ? ['camera'] : []), ...(deskWindow ? ['desk'] : [])]) {
     router.get(`/${p}`, limited, (req, res) => {
       if (!allowed(req)) {
         if (githubLogin) notice(res, 401, 'warifuri へようこそ', '', { href: '/web/login/github', text: 'GitHub でログイン', button: true });
@@ -491,6 +497,53 @@ export function createWeb({
   // The cameras' live views, relayed (camera-relay.mjs), with the login.
   const relay = createCameraRelay({ cameras, auth: cameraAuth, allowed, publicOrigin });
   if (cameras.length) router.use('/web/camera', relay.handle);
+
+  // デスクの画面: what is below /web/desk/ is asked of the work machine's window (KasmVNC) with
+  // the prefix taken off (src/desk/relay.mjs), with the login, as the user that may write only
+  // while the person holds the controls. Its own API (/api/...) is not passed on. A request
+  // another site made the browser send is not passed on either (Sec-Fetch-Site).
+  const ownSite = (req, typed) => {
+    const site = req.headers['sec-fetch-site'];
+    return site === undefined || site === 'same-origin' || (typed && site === 'none');
+  };
+  const deskRefuse = (res, status, error) => {
+    guard(res);
+    res.status(status).json({ error });
+  };
+  if (desk?.relay) {
+    router.use(DESK_PREFIX, (req, res) => {
+      if (!allowed(req)) return deskRefuse(res, 401, 'login required');
+      if (req.method !== 'GET' && req.method !== 'HEAD') return deskRefuse(res, 405, 'method not allowed');
+      if (!ownSite(req, true)) return deskRefuse(res, 403, 'cross-site request refused');
+      const raw = req.originalUrl;
+      // The window's page asks for its files by relative paths: those need the slash.
+      if (raw === DESK_PREFIX || raw.startsWith(`${DESK_PREFIX}?`)) {
+        res.set('Cache-Control', 'no-store').redirect(308, `${DESK_PREFIX}/${raw.slice(DESK_PREFIX.length)}`);
+        return undefined;
+      }
+      const up = upstreamPath(raw, DESK_PREFIX);
+      if (up === null) return deskRefuse(res, 400, 'bad path');
+      if (isWindowApi(up)) return deskRefuse(res, 404, 'not found');
+      return desk.relay.http(req, res, up, { prefix: DESK_PREFIX });
+    });
+  }
+  // The WebSocket of the window: below /web/desk/, with the login, from a page of this server.
+  const deskUpgrade = (req, socket, head) => {
+    socket.on('error', () => socket.destroy());
+    const deny = (status, words) => socket.end(`HTTP/1.1 ${status} ${words}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
+    const up = upstreamPath(String(req.url), DESK_PREFIX);
+    if (up === null || isWindowApi(up) || req.method !== 'GET' || String(req.headers.upgrade).toLowerCase() !== 'websocket') return deny(404, 'Not Found');
+    if (!allowed(req)) return deny(401, 'Unauthorized');
+    const from = req.headers.origin;
+    const host = req.headers.host;
+    const own = typeof from === 'string' && (from === publicOrigin || (typeof host === 'string' && (from === `http://${host}` || from === `https://${host}`)));
+    if (!own) return deny(403, 'Forbidden');
+    return desk.relay.upgrade(req, socket, head, up);
+  };
+  const upgrade = (req, socket, head) => {
+    if (desk?.relay && String(req.url).startsWith(`${DESK_PREFIX}/`)) return deskUpgrade(req, socket, head);
+    return relay.upgrade(req, socket, head);
+  };
 
   // The scripts and stylesheet: public code, served to anyone.
   router.use(
@@ -526,7 +579,39 @@ export function createWeb({
       checks_open: ledger.checkCounts().open,
       // Whether カメラ is in the menu.
       cameras: cameras.length > 0,
+      // Whether デスク is in the menu (its window is set).
+      desk: deskWindow,
     });
+  });
+
+  // デスク: who holds the work machine's controls (none, secretary, owner), the errand a worker
+  // is on, how the last one ended, and whether the window can be reached at all.
+  const deskAnswer = async (state) => {
+    const available = await desk.relay.reachable();
+    return { available, ...(available ? {} : { reason: 'unreachable' }), ...desk.view(state) };
+  };
+  api.get('/desk', async (req, res, next) => {
+    if (!desk?.relay) return res.status(404).json({ error: 'no desk' });
+    try {
+      return res.json(await deskAnswer(await desk.read()));
+    } catch (err) {
+      return next(err);
+    }
+  });
+  // The person takes the controls ({ action: 'take' }: a worker that is running stops) or gives
+  // them back ('return'). A window that is open was opened as the user of before: it is closed,
+  // and the page opens it again.
+  api.post('/desk/control', sameOrigin, smallJson, async (req, res, next) => {
+    if (!desk?.relay) return res.status(404).json({ error: 'no desk' });
+    const action = req.body?.action;
+    if (action !== 'take' && action !== 'return') return res.status(400).json({ error: 'action must be take or return' });
+    try {
+      const state = await (action === 'take' ? desk.take() : desk.give());
+      await desk.relay.sync();
+      return res.json(await deskAnswer(state));
+    } catch (err) {
+      return next(err);
+    }
   });
 
   // カメラ: each camera's name and the address of its relayed live view on this server.
@@ -1289,5 +1374,9 @@ export function createWeb({
     notice(res, 200, 'ログインしました', '', { href: '/calendar', text: 'カレンダーを開く', refresh: true });
   };
 
-  return { router, mode, issueLogin: () => store.issueLogin(), finishLogin, upgrade: relay.upgrade, closeUpgrades: relay.close };
+  const closeUpgrades = () => {
+    relay.close();
+    desk?.relay?.close();
+  };
+  return { router, mode, issueLogin: () => store.issueLogin(), finishLogin, upgrade, closeUpgrades };
 }
