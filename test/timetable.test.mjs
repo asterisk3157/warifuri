@@ -6,7 +6,7 @@ process.env.TZ = 'Asia/Tokyo';
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { planTimetable, timetableFor } from '../src/ledger/timetable.mjs';
+import { DEFAULT_ESTIMATE_MIN, planTimetable, timetableFor } from '../src/ledger/timetable.mjs';
 import { LIMIT_DEFAULTS, writeSettings } from '../src/ledger/settings.mjs';
 import { openLedger } from '../src/ledger/ledger.mjs';
 import { AUTONOMY_KINDS } from '../src/ledger/rules.mjs';
@@ -89,6 +89,7 @@ test('on the ledger: tomorrow by default, drafted tasks by due date, a lab band,
   assert.equal(out.to, utc('00:00', '2026-11-03'));
   assert.deepEqual(spans(out.blocks), [
     [ids.lateTask, utc('10:30'), utc('11:30')],
+    [ids.guess, utc('11:30'), utc('13:00')],
     [ids.first, utc('13:00'), utc('15:00')],
   ]);
   const first = out.blocks.find((b) => b.task_id === ids.first);
@@ -96,10 +97,32 @@ test('on the ledger: tomorrow by default, drafted tasks by due date, a lab band,
   assert.equal(first.human_led, true);
   assert.equal(first.profile, 'research');
   assert.equal(first.goal.title, 'Soon goal');
+  assert.equal(first.estimated, undefined);
+  assert.equal(out.blocks.find((b) => b.task_id === ids.guess).estimated, true);
   // Second step waits for First step; AI work takes no person's time; Booked already is booked.
   const named = [...out.blocks.map((b) => b.task_id), ...out.left.map((l) => l.task_id)];
   for (const id of [ids.second, ids.ai, ids.booked]) assert.equal(named.includes(id), false);
-  assert.deepEqual(out.left, [{ task_id: ids.guess, title: 'No estimate', left_min: null, reason: '見積りがない' }]);
+  assert.deepEqual(out.left, []);
+  L.close();
+});
+
+test('on the ledger: a task with no estimate gets a 120-minute block marked estimated', () => {
+  const L = openLedger(':memory:', { now: () => new Date(at('22:00', '2026-11-01')) });
+  const human = { mode: 'human', done_when: 'done' };
+  const full = L.createTask({ title: 'No estimate', ...human, priority: 1 }, ACTOR);
+  const partly = L.createTask({ title: 'Partly booked', ...human, priority: 2 }, ACTOR);
+  L.book({ kind: 'task', task_id: partly.id, starts_at: at('10:00', '2026-11-04'), ends_at: at('10:30', '2026-11-04') }, ACTOR);
+  const out = timetableFor(L);
+  assert.equal(DEFAULT_ESTIMATE_MIN, 120);
+  assert.deepEqual(spans(out.blocks), [
+    [full.id, utc('09:00'), utc('11:00')],
+    [partly.id, utc('11:00'), utc('12:30')],
+  ]);
+  assert.deepEqual(out.blocks.map((b) => [b.minutes, b.estimated]), [
+    [120, true],
+    [90, true],
+  ]);
+  assert.deepEqual(out.left, []);
   L.close();
 });
 

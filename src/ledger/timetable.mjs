@@ -7,7 +7,8 @@
 // - The tasks drafted are the open tasks that take the person's time (human, human_with_ai),
 //   ready or running, not handed over (delegated), with every task before them closed, and with
 //   minutes left: the estimate minus the minutes of the task's bookings that end after now.
-//   Tasks with no estimate are not drafted; they come back in left.
+//   Tasks with no estimate_min are drafted as DEFAULT_ESTIMATE_MIN minutes, and their blocks
+//   carry estimated: true.
 // - They go in the order the person gave (priority: 1 first; tasks with none after those with
 //   one), then the nearer due date (the task's or its goal's), then as board lists them.
 // - Where the person is (whereabouts.mjs): a task with only_at 'home' goes only in free time at
@@ -54,6 +55,8 @@ const AHEAD_DAYS = 366;
 // How soon a due date must come for a spare block on Sunday, in days from that Sunday's start:
 // 4 takes a due date on Sunday to the end of Wednesday.
 export const SPARE_DAYS = 4;
+// Estimate assumed when a task has no estimate_min, in minutes (two hours).
+export const DEFAULT_ESTIMATE_MIN = 120;
 
 const MIN = 60_000;
 const ms = (v) => new Date(v).getTime();
@@ -83,7 +86,7 @@ function cutAtBands(s, e, bands, home = true) {
 // days: [{ date, budget_min, free: [{ starts_at, ends_at, home? }], habits_to_place, booked_task_ids }],
 // one per local day; free is the free time before the daily cap (home false: not at home),
 // budget_min the minutes the cap leaves. bands: [{ starts_at, ends_at, profile }]. tasks:
-// [{ task_id, title, goal, profile, due, human_led, remaining_min, only_at? }] in the order to place them. limits: block_min_minutes and
+// [{ task_id, title, goal, profile, due, human_led, remaining_min, only_at?, estimated? }] in the order to place them. limits: block_min_minutes and
 // block_max_minutes. Returns { blocks, left }: blocks by start (habits too), and left, the tasks
 // that got no block, with left_min.
 export function planTimetable({ days, bands = [], tasks, limits }) {
@@ -132,6 +135,7 @@ export function planTimetable({ days, bands = [], tasks, limits }) {
           blocks.push({
             kind: 'task', task_id: t.task_id, title: t.title, goal: t.goal, profile: t.profile, due: t.due, human_led: t.human_led,
             starts_at: iso(piece.s), ends_at: iso(piece.s + minutes * MIN), minutes, spare: true,
+            ...(t.estimated ? { estimated: true } : {}),
           });
           left.set(t.task_id, Math.max(0, left.get(t.task_id) - minutes));
           placed.add(t.task_id);
@@ -151,6 +155,7 @@ export function planTimetable({ days, bands = [], tasks, limits }) {
         blocks.push({
           kind: 'task', task_id: t.task_id, title: t.title, goal: t.goal, profile: t.profile, due: t.due, human_led: t.human_led,
           starts_at: iso(at), ends_at: iso(at + minutes * MIN), minutes,
+          ...(t.estimated ? { estimated: true } : {}),
         });
         left.set(t.task_id, Math.max(0, left.get(t.task_id) - minutes));
         used.add(t.task_id);
@@ -273,11 +278,11 @@ function movedByPerson(ledger, id) {
 // day after from, read as schedule() reads them; at most TIMETABLE_MAX_DAYS days. replan: let
 // the task bookings warifuri made in the period move (see the top of this file). Returns
 // { from, to, limits, blocks, travel, unbook, changes, left, habits_left }: blocks as
-// planTimetable gives them (booking_id on one that moves a booking); travel the ways to book
-// (booking_id on one that moves a travel booking); unbook the bookings to delete; changes
-// [{ kind, booking_id, task_id?, title, before, after, line }]; left the drafted tasks that got
-// no block, then the tasks with no estimate; habits_left the habits of those days that fit
-// nowhere.
+// planTimetable gives them (booking_id on one that moves a booking, estimated: true when
+// DEFAULT_ESTIMATE_MIN was assumed); travel the ways to book (booking_id on one that moves a
+// travel booking); unbook the bookings to delete; changes [{ kind, booking_id, task_id?,
+// title, before, after, line }]; left the drafted tasks that got no block; habits_left the
+// habits of those days that fit nowhere.
 // ways: as planTravel takes it (the ways searched by transit), or none.
 export function timetableFor(ledger, { from, to, replan = false, ways } = {}) {
   const now = ledger.now();
@@ -307,19 +312,15 @@ export function timetableFor(ledger, { from, to, replan = false, ways } = {}) {
     ...board.unassigned.map((t) => ({ t, g: null })),
   ];
   const draftable = [];
-  const noEstimate = [];
   rows.forEach(({ t, g }, i) => {
     if (!HUMAN_TIME_MODES.includes(t.mode) || !['ready', 'running'].includes(t.state) || t.delegated) return;
     if (ledger.openBefore(t.id).length > 0) return;
-    if (!t.estimate_min) {
-      noEstimate.push({ task_id: t.id, title: t.title, left_min: null, reason: '見積りがない' });
-      return;
-    }
+    const estimated = !t.estimate_min;
     const due = [t.due, g?.due].filter(Boolean).sort((a, b) => dueMs(a) - dueMs(b))[0] ?? null;
     draftable.push({
       task_id: t.id, title: t.title, goal: g ? { id: g.id, title: g.title } : null, profile: t.profile ?? null,
-      due, human_led: Boolean(g?.human_led), estimate_min: t.estimate_min, order: i,
-      only_at: t.only_at ?? null, priority: t.priority ?? null,
+      due, human_led: Boolean(g?.human_led), estimate_min: t.estimate_min || DEFAULT_ESTIMATE_MIN, order: i,
+      only_at: t.only_at ?? null, priority: t.priority ?? null, ...(estimated ? { estimated: true } : {}),
     });
   });
   draftable.sort((a, b) => rank(a.priority) - rank(b.priority) || dueMs(a.due) - dueMs(b.due) || a.order - b.order);
@@ -347,8 +348,8 @@ export function timetableFor(ledger, { from, to, replan = false, ways } = {}) {
   const stays = whole.filter((b) => b.kind !== 'travel' || !oursByStart(b));
 
   // 組み直し: the task bookings that may move, the oldest first: of the tasks drafted, and of
-  // tasks closed since (they go). A booking of a task not drafted for another reason (no
-  // estimate, an earlier task still open) stays as it is.
+  // tasks closed since (they go). A booking of a task not drafted for another reason (an
+  // earlier task still open) stays as it is.
   const byTask = new Map(draftable.map((t) => [t.task_id, t]));
   const closed = (b) => ['done', 'discarded'].includes(b.task?.state);
   const movable = replan
@@ -473,6 +474,6 @@ export function timetableFor(ledger, { from, to, replan = false, ways } = {}) {
   const habitsLeft = capped.days.flatMap((d) => d.habits_to_place.filter((h) => !h.starts_at).map((h) => ({ habit_id: h.habit_id, title: h.title, date: d.date })));
   return {
     from: period.from, to: period.to, limits: { ...limits }, ...(replan ? { replan: true } : {}),
-    blocks, travel, unbook, changes, left: [...left, ...noEstimate], habits_left: habitsLeft,
+    blocks, travel, unbook, changes, left, habits_left: habitsLeft,
   };
 }
