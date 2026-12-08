@@ -259,11 +259,18 @@ export function checkStateFields(row) {
 
 // What a human-time goal needs: an outcome and a due date the person set (原則1, 2).
 // byTask: the goal counts as human-time only because it has a human-time task.
+// A goal being given up (discarded) needs no due date: 原則2 is there so that a goal the
+// person will spend time on carries a date they set, and a goal nobody will work on takes
+// no time. Asking for a date in order to give the goal up turns the rule upside down, so
+// 原則2 is skipped for a discarded goal. done still needs one: a goal closed with a result
+// was worked on, and that is the case 原則2 is for.
 function humanTimeGoalProblems(row, byTask) {
   const p = [];
   const why = byTask ? '人の時間を使うタスクを持つゴールは、人の時間を使うゴールとして扱います(原則1)。そのため、' : '';
-  if (isBlank(row.due)) p.push(`${why}人の時間を使うゴールには期日が要ります(原則2)`);
-  else if (row.due_provisional === 1) p.push(`${why}人の時間を使うゴールの期日は、人が決めたものにします。仮の期日では足りません(原則2)`);
+  if (row.state !== 'discarded') {
+    if (isBlank(row.due)) p.push(`${why}人の時間を使うゴールには期日が要ります(原則2)`);
+    else if (row.due_provisional === 1) p.push(`${why}人の時間を使うゴールの期日は、人が決めたものにします。仮の期日では足りません(原則2)`);
+  }
   if (isBlank(row.outcome)) p.push(`${why}人の時間を使うゴールには、あるべき姿(outcome)が要ります(原則1)`);
   return p;
 }

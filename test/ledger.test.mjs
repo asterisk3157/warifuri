@@ -94,6 +94,38 @@ test('rule 1: a human-time goal needs an outcome, and a provisional date does no
   assert.equal(L.update(ai.id, { due_provisional: false }, ACTOR).due_provisional, false);
 });
 
+test('rule 1: a human-time goal with no due date can be given up, but not finished', (t) => {
+  const { L } = fresh(t);
+  const ids = { human: 'g_20261001090000_human1', with_ai: 'g_20261001090000_withai' };
+  // Such a goal cannot be created, but one can be in the ledger: rows that came in from a
+  // snapshot before the rule are kept and flagged (review) instead of fixed.
+  L.replaceFromSnapshot(
+    {
+      format: 'warifuri-snapshot', version: 1, source: 'test', taken_at: '2026-10-24T08:00:00+09:00',
+      places: [], tasks: [], blocks: [],
+      goals: [
+        { id: ids.human, title: 'Rework the slides', mode: 'human', outcome: 'The slides are rewritten', state: 'ready' },
+        { id: ids.with_ai, title: 'Pick a journal', mode: 'human_with_ai', outcome: 'A journal is chosen', state: 'ready' },
+      ],
+    },
+    ACTOR,
+  );
+  assert.deepEqual(L.get(ids.human).review, ['人の時間を使うゴールには期日が要ります(原則2)']);
+
+  for (const id of Object.values(ids)) {
+    // Finishing still needs the date (原則2): giving up is no way around it.
+    refuses(() => L.setState(id, 'done', { result: 'Shipped' }, ACTOR), '期日が要ります(原則2)');
+    assert.equal(L.get(id).state, 'ready');
+    // Giving up does not: asking for a date in order to drop the goal turns the rule upside down.
+    const dropped = L.setState(id, 'discarded', { reason: 'Stale for 45 days' }, ACTOR);
+    assert.equal(dropped.state, 'discarded');
+    assert.equal(dropped.due, null);
+    assert.equal(dropped.review, null);
+    // Bringing it back needs the date again: it would take the person's time once more.
+    refuses(() => L.reopen(id, ACTOR), '期日が要ります(原則2)');
+  }
+});
+
 test('rule 2: a human-time task needs done_when; an ai_worker task does not', (t) => {
   const { L, count } = fresh(t);
   refuses(() => L.createTask({ title: 'Meet advisor', mode: 'human' }, ACTOR), '完了の条件(done_when)が要ります(原則5)');
