@@ -22,9 +22,12 @@ const scratch = () => fs.mkdtempSync(path.join(os.tmpdir(), 'warifuri-desk-'));
 
 // A `claude` that is not one. FAKE_CLAUDE says how it behaves: ok answers with the envelope
 // of claude -p --output-format json; slow never answers. It leaves what it was given in SEEN.
-function fakeClaude(dir) {
-  const file = path.join(dir, 'claude');
-  fs.writeFileSync(file, `#!/usr/bin/env node
+// The body is a plain script, and what `claudeBin` points at is the kind of entry each
+// platform has: a .cmd shim on Windows, as npm writes for the real claude, and an
+// executable file elsewhere. Windows runs neither a shebang nor a file without a suffix.
+function fakeClaude(dir, platform = process.platform) {
+  const script = path.join(dir, 'claude-body.cjs');
+  fs.writeFileSync(script, `
 const fs = require('node:fs');
 const input = fs.readFileSync(0, 'utf8');
 if (process.env.FAKE_CLAUDE_SEEN) {
@@ -35,7 +38,14 @@ if (process.env.FAKE_CLAUDE_SEEN) {
 }
 if ((process.env.FAKE_CLAUDE || 'ok') === 'slow') setInterval(() => {}, 1000);
 else console.log(JSON.stringify({ is_error: false, result: '## 結果\\n徒歩6分でした。\\n## 見たページ\\nhttps://www.google.com/maps\\n## つまずいた所\\nなし\\n## 持ち主にしてほしいこと\\nなし', num_turns: 7, total_cost_usd: 0.1, permission_denials: [] }));
-`, { mode: 0o755 });
+`);
+  if (platform === 'win32') {
+    const cmd = path.join(dir, 'claude.cmd');
+    fs.writeFileSync(cmd, `@"${process.execPath}" "${script}" %*\r\n`);
+    return cmd;
+  }
+  const file = path.join(dir, 'claude');
+  fs.writeFileSync(file, `#!/bin/sh\nexec "${process.execPath}" "${script}" "$@"\n`, { mode: 0o755 });
   return file;
 }
 
