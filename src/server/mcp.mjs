@@ -36,7 +36,7 @@ import { githubWebhook } from './github.mjs';
 import { githubItems, githubMergedOpen, githubPolicy, GITHUB_KINDS, GITHUB_STATES, GITHUB_LIST_DEFAULT, GITHUB_LIST_MAX } from '../ledger/github.mjs';
 import { readSettings, writeSettings, weekBands, LIMIT_DEFAULTS } from '../ledger/settings.mjs';
 import { freeTimeFor, bookingPlaceProblems, FREE_TIME_MAX_DAYS } from '../ledger/freetime.mjs';
-import { timetableFor, TIMETABLE_MAX_DAYS, DEFAULT_ESTIMATE_MIN } from '../ledger/timetable.mjs';
+import { timetableFor, TIMETABLE_MAX_DAYS, DEFAULT_ESTIMATE_MIN, URGENT_DAYS } from '../ledger/timetable.mjs';
 import { collectWays, searchWays, waysFrom } from '../transit/route.mjs';
 import {
   readContext, writeNote, noteRecordChanges, secretaryConfigured, finishPeopleImport, readProfileDefaults, writeProfileDefaults, profileFolders, PROFILE_FIELDS, RECORD_TEXT_CHARS,
@@ -556,8 +556,9 @@ function buildServer(ledger, device, knowledge, thread = null, secretaryDevice =
         `${TIMETABLE_MAX_DAYS} days. Drafted are the open tasks that take the person's time (human, human_with_ai), ready or ` +
         'running, not delegated, with every task before them closed, for the minutes their estimate has left after ' +
         `their bookings from now on (a task with no estimate_min is drafted as ${DEFAULT_ESTIMATE_MIN} minutes, with estimated: true on its block); ` +
-        'first by the order the person gave (priority, 1 first; none after), then nearer due ' +
-        'dates (the task\'s or its goal\'s). A task with only_at home goes only in free time at home. A band of the week type with a ' +
+        `first by the order the person gave (priority, 1 first; none after), then urgent tasks (due within ${URGENT_DAYS} days of now or overdue), ` +
+        "then the profile order in settings (priorities.profiles; unlisted profiles and tasks with no profile come after), then nearer due " +
+        'dates (the task\'s or its goal\'s), then board order. A task with only_at home goes only in free time at home. A band of the week type with a ' +
         "profile takes only that profile's tasks and is filled first. A block is block_min_minutes to " +
         'block_max_minutes long; a task gets one block a day, none on a day it is already booked, and the daily cap is ' +
         'kept, so the day is not filled for its own sake. Weekdays are filled first; Saturday takes what did not fit. Sunday has no ' +
@@ -1794,7 +1795,7 @@ function registerWriteTools(server, ledger, device, { write, writer, knowledge, 
   tool(
     'settings',
     "Read or write the person's own settings that scheduling uses. With no section given it only reads, returning " +
-      'life, places, limits, calendar, week, onboarding and github with defaults filled in (defaults lists the fields still unset). life: { rules: [one-line ' +
+      'life, places, limits, calendar, week, onboarding, github and priorities with defaults filled in (defaults lists the fields still unset). life: { rules: [one-line ' +
       'text] } for sleep, meals and fixed commitments, as plain rules. places: { places: [{ name, note, home, station, walk_minutes }], travel: ' +
       '[{ from, to, minutes }] } for the physical places the person goes to and the travel time between two of them ' +
       '(both ways; not the working folders of the places tool); home: true marks home, where work that needs the home ' +
@@ -1816,6 +1817,9 @@ function registerWriteTools(server, ledger, device, { write, writer, knowledge, 
       'github: { owners: [{ name, read }], others } for whose pull requests and issues are taken in from GitHub: name is a ' +
       "user or an organization, read true to take its events in and false to drop them; others ('read' or 'skip', " +
       "default 'skip') is what is done with an owner not listed; owners is replaced as given, and a change holds from the next event. " +
+      'priorities: { profiles: [profile or [profiles]] } for the order of profiles when drafting a timetable: earlier entries ' +
+      'come first, an array of names shares the same rank (e.g. [["work", "research"], "other"]), and unlisted profiles and ' +
+      'tasks with no profile come after; replaced as given. ' +
       'A section given as null goes back to its defaults.',
     {
       life: z.record(z.string(), z.unknown()).nullable().optional(),
@@ -1825,6 +1829,7 @@ function registerWriteTools(server, ledger, device, { write, writer, knowledge, 
       week: z.record(z.string(), z.unknown()).nullable().optional(),
       onboarding: z.record(z.string(), z.unknown()).nullable().optional(),
       github: z.record(z.string(), z.unknown()).nullable().optional(),
+      priorities: z.record(z.string(), z.unknown()).nullable().optional(),
       by_person: z.boolean().optional(),
     },
     async ({ by_person: byPerson, ...sections }) => {

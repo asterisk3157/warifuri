@@ -1,8 +1,9 @@
 // The person's settings that scheduling reads: life (生活: sleep, meals, fixed commitments,
 // written as plain rules), places (場所と移動時間), limits (上限: hours a day, the size of a
 // block, the hours when blocks may be placed), calendar (カレンダー: the events not to take
-// in from the person's calendars) and week (週の型: where the person is at set times of the
-// week, and which profile's work goes there), plus onboarding (最初の会話: whether the secretary
+// in from the person's calendars), week (週の型: where the person is at set times of the
+// week, and which profile's work goes there) and priorities (優先するプロフィール: the order
+// of profiles when drafting a timetable), plus onboarding (最初の会話: whether the secretary
 // is making these settings with the person, has done it, or was told not to) and github (GitHub:
 // whose pull requests and issues are taken in from the webhook). Each is a section of the settings table, one
 // key per field (life.rules, places.places, places.travel, limits.day_max_hours, ...), the
@@ -14,7 +15,7 @@
 
 import { LedgerError } from './ledger.mjs';
 
-export const SECTIONS = ['life', 'places', 'limits', 'calendar', 'week', 'onboarding', 'github'];
+export const SECTIONS = ['life', 'places', 'limits', 'calendar', 'week', 'onboarding', 'github', 'priorities'];
 
 export const RULES_MAX = 50;
 export const RULE_MAX = 200;
@@ -28,6 +29,7 @@ export const SKIP_TITLE_MAX = 100;
 export const SKIP_CALENDAR_MAX = 200;
 export const WEEK_SLOTS_MAX = 50;
 export const GITHUB_OWNERS_MAX = 50;
+export const PRIORITY_PROFILES_MAX = 20;
 // A GitHub user or organization name: letters, digits and single hyphens, up to 39.
 export const GITHUB_OWNER = /^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/;
 // What is done with an owner that owners does not list.
@@ -55,6 +57,7 @@ const DEFAULTS = {
   week: { slots: [] },
   onboarding: { state: null },
   github: { owners: [], others: 'skip' },
+  priorities: { profiles: [] },
 };
 
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$|^24:00$/;
@@ -272,6 +275,42 @@ function checkGithub(value, problems) {
   return out;
 }
 
+// priorities: { profiles: [name | [names]] }: the order of profiles when drafting a timetable.
+// Earlier entries come first; an array of names shares the same rank (e.g. [["仕事", "研究"], "就活"]).
+// Unlisted profiles and tasks with no profile come after the listed ones.
+function checkPriorities(value, problems) {
+  if (!isObject(value)) return refuse(problems, 'priorities は { profiles: [...] } の形です');
+  unknownKeys(value, ['profiles'], 'priorities ', problems);
+  if (value.profiles === undefined) return {};
+  if (!Array.isArray(value.profiles)) return refuse(problems, 'priorities.profiles は配列です');
+  if (value.profiles.length > PRIORITY_PROFILES_MAX) problems.push(`priorities.profiles は ${PRIORITY_PROFILES_MAX} 件までです`);
+  const seen = new Set();
+  const take = (raw, label) => {
+    const name = line(raw, label, PLACE_NAME_MAX, problems);
+    if (name !== null) {
+      if (seen.has(name)) problems.push(`プロフィール ${name} が2回あります`);
+      seen.add(name);
+    }
+    return name;
+  };
+  return {
+    profiles: value.profiles.map((x, i) => {
+      const label = `priorities.profiles の ${i + 1} 件目`;
+      if (typeof x === 'string') return take(x, label);
+      if (Array.isArray(x)) {
+        if (x.length === 0) {
+          problems.push(`${label}が空です`);
+          return null;
+        }
+        if (x.length > PRIORITY_PROFILES_MAX) problems.push(`${label}は ${PRIORITY_PROFILES_MAX} 件までです`);
+        return x.map((item, j) => take(item, `${label}の ${j + 1} 件目`));
+      }
+      problems.push(`${label}はプロフィール名の文字列か、同じ順位のプロフィール名の配列です`);
+      return null;
+    }),
+  };
+}
+
 // Whether an owner's pull requests and issues are taken in: as owners says, or as others says
 // for an owner not listed. github: the section as readSettings gives it.
 export function githubReads(github, owner) {
@@ -364,7 +403,7 @@ export function readSettings(ledger) {
   return out;
 }
 
-// Writes the sections given ({ life, places, limits, calendar, week, onboarding, github }; a section given as null is put back to
+// Writes the sections given ({ life, places, limits, calendar, week, onboarding, github, priorities }; a section given as null is put back to
 // its defaults). Every problem of every section is listed before anything is written. Limits
 // need byPerson. Returns readSettings afterwards.
 export function writeSettings(ledger, input, { byPerson = false } = {}, writer) {
@@ -391,7 +430,8 @@ export function writeSettings(ledger, input, { byPerson = false } = {}, writer) 
             : section === 'week' ? checkWeek(input.week, problems)
               : section === 'onboarding' ? checkOnboarding(input.onboarding, problems)
                 : section === 'github' ? checkGithub(input.github, problems)
-                : checkLimits(input.limits, now.limits, problems);
+                  : section === 'priorities' ? checkPriorities(input.priorities, problems)
+                    : checkLimits(input.limits, now.limits, problems);
     if (problems.length > before) continue;
     plan[section] = Object.fromEntries(Object.entries(checked).map(([k, v]) => [k, v === null ? null : JSON.stringify(v)]));
   }

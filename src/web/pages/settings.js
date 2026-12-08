@@ -211,7 +211,7 @@ const daysText = (d) => DAY_WORDS[d] ?? (Array.isArray(d) ? d.join('・') : '');
 
 function lifeSection(life, colors) {
   const unset = (section, k) => (life.defaults?.[section] ?? []).includes(k);
-  const fresh = ['life', 'places', 'week'].every((s) => Object.keys(life[s]).every((k) => unset(s, k))) && Object.keys(life.limits).every((k) => unset('limits', k));
+  const fresh = ['life', 'places', 'week', 'priorities'].every((s) => Object.keys(life[s] ?? {}).every((k) => unset(s, k))) && Object.keys(life.limits).every((k) => unset('limits', k));
   const state = life.onboarding?.state ?? null;
   const intro = h('section', { class: 'wf-surface wf-autonomy-intro' },
     h('p', { text: fresh && state !== 'skipped'
@@ -233,6 +233,12 @@ function lifeSection(life, colors) {
     h('span', { text: `${x.start}〜${x.end}` }),
     h('span', { class: 'wf-ellipsis', text: x.place }),
     h('span', {}, x.profile ? profileChip(x.profile, colors, 15) : h('span', { class: 'wf-muted', text: 'なし' }))));
+  const priorities = (life.priorities?.profiles ?? []).map((entry, i) => {
+    const names = Array.isArray(entry) ? entry : [entry];
+    return h('div', { class: 'wf-row wf-row-life2' },
+      h('span', { class: 'wf-muted', text: `${i + 1}位` }),
+      h('span', { style: { display: 'flex', flexWrap: 'wrap', gap: '8px 12px' } }, ...names.map((n) => profileChip(n, colors, 15))));
+  });
   const places = life.places.places.map((x) => h('div', { class: 'wf-row wf-row-life2' },
     h('span', { class: 'wf-ellipsis', style: { fontWeight: '600' }, text: x.name }),
     h('span', { class: 'wf-muted', text: x.note ?? '' })));
@@ -249,6 +255,7 @@ function lifeSection(life, colors) {
     shown(rules) ? table('生活の決まり', `${rules.length}件`, 'life1', [], rules, 'まだありません') : null,
     table('上限', '', 'life2', [], limits, ''),
     shown(slots) ? table('週の型', `${slots.length}件`, 'week', ['曜日', '時間', '場所', 'プロフィール'], slots, 'まだありません') : null,
+    shown(priorities) ? table('優先するプロフィール', `${priorities.length}件`, 'life2', ['順位', 'プロフィール'], priorities, 'まだありません') : null,
     shown(places) ? table('場所', `${places.length}件`, 'life2', ['名前', 'メモ'], places, 'まだありません') : null,
     places.length > 1 || travel.length ? table('移動時間', `${travel.length}件`, 'life2', ['場所', '片道'], travel, 'まだありません') : null,
     shown(kinds) ? table('プロフィール', `${kinds.length}件`, 'life2', ['プロフィール', 'ゴールを主導する人'], kinds, 'まだありません') : null,
