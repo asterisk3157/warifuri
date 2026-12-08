@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { openLedger, LedgerError } from '../src/ledger/ledger.mjs';
-import { readSettings, writeSettings, weekBands, onboardingDue, LIMIT_DEFAULTS } from '../src/ledger/settings.mjs';
+import { readSettings, writeSettings, weekBands, onboardingDue, LIMIT_DEFAULTS, PRIORITY_PROFILES_MAX, PLACE_NAME_MAX } from '../src/ledger/settings.mjs';
 import { createServer } from '../src/server/mcp.mjs';
 
 const AGENT = { actor: 'device-key', device: 'laptop' };
@@ -37,7 +37,8 @@ test('unset settings read as their defaults, and say which fields are unset', (t
   assert.deepEqual(s.limits, { day_max_hours: 8, block_min_minutes: 30, block_max_minutes: 120, earliest: '09:00', latest: '21:00' });
   assert.deepEqual(s.limits, LIMIT_DEFAULTS);
   assert.deepEqual(s.calendar, { skip: [] });
-  assert.deepEqual(s.defaults, { life: ['rules'], places: ['places', 'travel'], limits: Object.keys(LIMIT_DEFAULTS), calendar: ['skip'], week: ['slots'], onboarding: ['state'], github: ['owners', 'others'] });
+  assert.deepEqual(s.priorities, { profiles: [] });
+  assert.deepEqual(s.defaults, { life: ['rules'], places: ['places', 'travel'], limits: Object.keys(LIMIT_DEFAULTS), calendar: ['skip'], week: ['slots'], onboarding: ['state'], github: ['owners', 'others'], priorities: ['profiles'] });
   // The profile written by the Web screen is a different section and is not touched.
   L.setSettings('profile', { name: 'Aoi' }, AGENT);
   assert.deepEqual(readSettings(L).life, { rules: [] });
@@ -205,6 +206,9 @@ test('MCP: settings reads with no section, writes as the device, and refuses lim
   assert.deepEqual(life.data.life.rules, ['夕食は 19:00 から']);
   assert.deepEqual(ledger.records('life').map((r) => [r.actor, r.device]), [['device-key', 'laptop']]);
 
+  const prio = await call({ priorities: { profiles: [['仕事', '研究'], '就活'] } });
+  assert.deepEqual(prio.data.priorities, { profiles: [['仕事', '研究'], '就活'] });
+
   const no = await call({ limits: { day_max_hours: 4 } });
   assert.equal(no.res.isError, true);
   assert.match(no.text, /^書けませんでした。/);
@@ -247,4 +251,37 @@ test('onboarding: due on a new install, while asking, and not once done, skipped
   assert.ok(problems.some((p) => /asking、done、skipped/.test(p)));
   const recs = L.records('onboarding');
   assert.ok(recs.length >= 4 && recs.every((r) => r.entity === 'settings' && r.action === 'update'));
+});
+
+test('priorities: profile order accepts strings and tied arrays, checks shape and duplicates, and resets with null', (t) => {
+  const L = fresh(t);
+  const out = writeSettings(L, { priorities: { profiles: [[' 仕事 ', '研究'], ' 就活 '] } }, {}, AGENT);
+  assert.deepEqual(out.priorities, { profiles: [['仕事', '研究'], '就活'] });
+  assert.deepEqual(out.defaults.priorities, []);
+  assert.deepEqual(L.records('priorities').map((r) => [r.entity, r.action]), [['settings', 'update']]);
+
+  assert.deepEqual(writeSettings(L, { priorities: { profiles: [] } }, {}, AGENT).priorities, { profiles: [] });
+  const reset = writeSettings(L, { priorities: null }, {}, AGENT);
+  assert.deepEqual(reset.priorities, { profiles: [] });
+  assert.deepEqual(reset.defaults.priorities, ['profiles']);
+
+  assert.throws(() => writeSettings(L, { priorities: 'x' }, {}, AGENT), /priorities は \{ profiles: \[\.\.\.\] \} の形です/);
+  assert.throws(() => writeSettings(L, { priorities: { profiles: ['仕事'], extra: 1 } }, {}, AGENT), /extra は書けません/);
+  assert.throws(() => writeSettings(L, { priorities: { profiles: '仕事' } }, {}, AGENT), /priorities\.profiles は配列です/);
+  assert.throws(
+    () => writeSettings(L, { priorities: { profiles: Array.from({ length: PRIORITY_PROFILES_MAX + 1 }, (_, i) => `p${i}`) } }, {}, AGENT),
+    new RegExp(`${PRIORITY_PROFILES_MAX} 件まで`),
+  );
+  assert.throws(() => writeSettings(L, { priorities: { profiles: [''] } }, {}, AGENT), /1 件目が空です/);
+  assert.throws(() => writeSettings(L, { priorities: { profiles: ['a\nb'] } }, {}, AGENT), /改行や制御文字/);
+  assert.throws(
+    () => writeSettings(L, { priorities: { profiles: ['あ'.repeat(PLACE_NAME_MAX + 1)] } }, {}, AGENT),
+    new RegExp(`${PLACE_NAME_MAX} 文字まで`),
+  );
+  assert.throws(() => writeSettings(L, { priorities: { profiles: [[]] } }, {}, AGENT), /1 件目が空です/);
+  assert.throws(() => writeSettings(L, { priorities: { profiles: [123] } }, {}, AGENT), /プロフィール名の文字列か、同じ順位のプロフィール名の配列/);
+  assert.throws(() => writeSettings(L, { priorities: { profiles: [['仕事', 123]] } }, {}, AGENT), /文字列です/);
+  assert.throws(() => writeSettings(L, { priorities: { profiles: ['仕事', '仕事'] } }, {}, AGENT), /プロフィール 仕事 が2回あります/);
+  assert.throws(() => writeSettings(L, { priorities: { profiles: [['仕事', '仕事']] } }, {}, AGENT), /プロフィール 仕事 が2回あります/);
+  assert.throws(() => writeSettings(L, { priorities: { profiles: [['仕事', '研究'], '仕事'] } }, {}, AGENT), /プロフィール 仕事 が2回あります/);
 });

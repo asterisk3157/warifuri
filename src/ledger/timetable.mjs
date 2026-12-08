@@ -10,7 +10,9 @@
 //   Tasks with no estimate_min are drafted as DEFAULT_ESTIMATE_MIN minutes, and their blocks
 //   carry estimated: true.
 // - They go in the order the person gave (priority: 1 first; tasks with none after those with
-//   one), then the nearer due date (the task's or its goal's), then as board lists them.
+//   one), then urgent tasks (due within URGENT_DAYS days of now or already overdue), then the
+//   profile order in settings (priorities.profiles; unlisted profiles and tasks with no profile
+//   come after), then the nearer due date (the task's or its goal's), then as board lists them.
 // - Where the person is (whereabouts.mjs): a task with only_at 'home' goes only in free time at
 //   home. The rest goes anywhere.
 // - The free time is free_time's, before the daily cap; the cap is kept here, with the hours
@@ -57,6 +59,8 @@ const AHEAD_DAYS = 366;
 export const SPARE_DAYS = 4;
 // Estimate assumed when a task has no estimate_min, in minutes (two hours).
 export const DEFAULT_ESTIMATE_MIN = 120;
+// How soon a due date must come for a task to be treated as urgent, in days from now.
+export const URGENT_DAYS = 3;
 
 const MIN = 60_000;
 const ms = (v) => new Date(v).getTime();
@@ -176,6 +180,15 @@ export function planTimetable({ days, bands = [], tasks, limits }) {
 
 const dueMs = (due) => (due ? ms(due) : Infinity);
 const rank = (priority) => priority ?? Infinity;
+// Rank of each profile from settings.priorities.profiles: earlier entries have a smaller
+// number, names in the same array share a rank, and unlisted or missing profiles come after.
+function profileRanks(profiles) {
+  const map = new Map();
+  (profiles ?? []).forEach((entry, i) => {
+    for (const name of Array.isArray(entry) ? entry : [entry]) map.set(name, i);
+  });
+  return (profile) => (profile && map.has(profile) ? map.get(profile) : Infinity);
+}
 const URL_LIKE = /^[a-z][a-z0-9+.-]*:\/\//i;
 const placeOf = (b) => {
   const p = typeof b.location === 'string' ? b.location.trim() : '';
@@ -305,7 +318,7 @@ export function timetableFor(ledger, { from, to, replan = false, ways } = {}) {
   ahead.setDate(ahead.getDate() + AHEAD_DAYS);
   const aheadBookings = ledger.schedule({ from: iso(nowMs), to: iso(Math.max(ahead.getTime(), toMs)) }).bookings;
 
-  // The tasks to draft, in board's order, then by the nearer due date.
+  // The tasks to draft: person's priority, urgent due, profile priority, nearer due, then board's order.
   const board = ledger.board();
   const rows = [
     ...board.goals.flatMap((g) => g.tasks.map((t) => ({ t, g }))),
@@ -323,7 +336,17 @@ export function timetableFor(ledger, { from, to, replan = false, ways } = {}) {
       only_at: t.only_at ?? null, priority: t.priority ?? null, ...(estimated ? { estimated: true } : {}),
     });
   });
-  draftable.sort((a, b) => rank(a.priority) - rank(b.priority) || dueMs(a.due) - dueMs(b.due) || a.order - b.order);
+  const urgentBy = nowMs + URGENT_DAYS * 86_400_000;
+  const urgent = (due) => (dueMs(due) <= urgentBy ? 0 : 1);
+  const profileRank = profileRanks(settings.priorities?.profiles);
+  draftable.sort(
+    (a, b) =>
+      rank(a.priority) - rank(b.priority) ||
+      urgent(a.due) - urgent(b.due) ||
+      profileRank(a.profile) - profileRank(b.profile) ||
+      dueMs(a.due) - dueMs(b.due) ||
+      a.order - b.order,
+  );
 
   // The bookings of the whole local days, as free_time counts the cap on whole days.
   const first = new Date(fromMs);

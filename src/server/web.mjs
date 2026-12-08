@@ -1329,13 +1329,17 @@ export function createWeb({
     // The secretary's autonomy, to look at only: it changes in the conversation with the secretary.
     const autonomy = { secretary: Boolean(chat?.on), ...ledger.listAutonomy() };
     // The person's settings that scheduling reads, to look at only: they change in the conversation with the secretary.
-    const { life, places: where, limits, week, onboarding, defaults } = readSettings(ledger);
+    const { life, places: where, limits, week, onboarding, priorities, defaults } = readSettings(ledger);
     // The profiles (生活の分け方) with whether their goals are led by the person, from their folders and places.
     const profileNames = [...new Set([...(home ? profileFolders(home) : []), ...places.map((p) => p.profile?.normalize('NFC')).filter(Boolean)])].sort();
     const kinds = profileNames.map((name) => ({ name, human_led: home ? readProfileDefaults(home, name).human_led === true : false }));
-    const lifeView = { life, places: where, limits, week, onboarding, profiles: kinds, defaults: { life: defaults.life, places: defaults.places, limits: defaults.limits, week: defaults.week } };
+    const lifeView = {
+      life, places: where, limits, week, priorities, onboarding, profiles: kinds,
+      defaults: { life: defaults.life, places: defaults.places, limits: defaults.limits, week: defaults.week, priorities: defaults.priorities },
+    };
     const weekProfiles = week.slots.map((x) => x.profile).filter(Boolean);
-    res.json({ now: nowIso(), places, devices, apps, autonomy, life: lifeView, profiles: profileColors(home, [...profileNames, ...weekProfiles]), logins: loginsOut() });
+    const priorityProfiles = priorities.profiles.flat();
+    res.json({ now: nowIso(), places, devices, apps, autonomy, life: lifeView, profiles: profileColors(home, [...profileNames, ...weekProfiles, ...priorityProfiles]), logins: loginsOut() });
   });
 
   const profileOut = () => {

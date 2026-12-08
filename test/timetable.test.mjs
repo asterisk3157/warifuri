@@ -6,7 +6,7 @@ process.env.TZ = 'Asia/Tokyo';
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DEFAULT_ESTIMATE_MIN, planTimetable, timetableFor } from '../src/ledger/timetable.mjs';
+import { DEFAULT_ESTIMATE_MIN, URGENT_DAYS, planTimetable, timetableFor } from '../src/ledger/timetable.mjs';
 import { LIMIT_DEFAULTS, writeSettings } from '../src/ledger/settings.mjs';
 import { openLedger } from '../src/ledger/ledger.mjs';
 import { AUTONOMY_KINDS } from '../src/ledger/rules.mjs';
@@ -138,4 +138,49 @@ test('on the ledger: the cap counts the bookings of the day, and more than 7 day
 
 test('plan_timetable is a kind of the secretary at stage 2', () => {
   assert.deepEqual(AUTONOMY_KINDS.find((k) => k.kind === 'plan_timetable'), { kind: 'plan_timetable', label: '時間割を組む', stage: 2 });
+});
+
+test('on the ledger: urgent tasks (within URGENT_DAYS or overdue) come before non-urgent ones, after explicit priority', () => {
+  assert.equal(URGENT_DAYS, 3);
+  // Now: Sunday 2026-11-01 22:00 in Tokyo; urgent cutoff is 2026-11-04 22:00.
+  const L = openLedger(':memory:', { now: () => new Date(at('22:00', '2026-11-01')) });
+  writeSettings(L, { priorities: { profiles: [['仕事', '研究'], '就活'] } }, {}, ACTOR);
+  const human = { mode: 'human', done_when: 'done', estimate_min: 60 };
+  const goal = (title, profile) => L.createGoal({ title, mode: 'human', outcome: 'o', due: '2026-12-31', profile }, ACTOR);
+  const gWork = goal('Work goal', '仕事');
+  const gJob = goal('Job goal', '就活');
+  const gClub = goal('Club goal', 'サークル');
+  const notUrgentWork = L.createTask({ title: 'Not urgent work', ...human, goal_id: gWork.id, due: '2026-11-04T22:01:00+09:00', after: [] }, ACTOR);
+  const atBoundary = L.createTask({ title: 'Due in 3 days', ...human, goal_id: gJob.id, due: '2026-11-04T22:00:00+09:00', after: [] }, ACTOR);
+  const overdue = L.createTask({ title: 'Overdue club', ...human, goal_id: gClub.id, due: '2026-10-31', after: [] }, ACTOR);
+  const urgentWork = L.createTask({ title: 'Urgent work', ...human, goal_id: gWork.id, due: '2026-11-04T21:00:00+09:00', after: [] }, ACTOR);
+  const p1 = L.createTask({ title: 'Person first', ...human, priority: 1 }, ACTOR);
+  const out = timetableFor(L);
+  assert.deepEqual(
+    out.blocks.map((b) => b.task_id),
+    [p1.id, urgentWork.id, atBoundary.id, overdue.id, notUrgentWork.id],
+  );
+  L.close();
+});
+
+test('on the ledger: priorities.profiles ranks profiles with ties broken by due date, unlisted and missing after', () => {
+  const L = openLedger(':memory:', { now: () => new Date(at('22:00', '2026-11-01')) });
+  writeSettings(L, { priorities: { profiles: [['仕事', '研究'], '就活'] } }, {}, ACTOR);
+  const human = { mode: 'human', done_when: 'done', estimate_min: 60 };
+  const goal = (title, profile) => L.createGoal({ title, mode: 'human', outcome: 'o', due: '2026-12-31', profile }, ACTOR);
+  const gWork = goal('Work goal', '仕事');
+  const gResearch = goal('Research goal', '研究');
+  const gJob = goal('Job goal', '就活');
+  const gClub = goal('Club goal', 'サークル');
+  const noProfile = L.createTask({ title: 'No profile', ...human, due: '2026-11-10' }, ACTOR);
+  const unlisted = L.createTask({ title: 'Unlisted club', ...human, goal_id: gClub.id, due: '2026-11-12', after: [] }, ACTOR);
+  const jobHunt = L.createTask({ title: 'Job hunt', ...human, goal_id: gJob.id, due: '2026-11-11', after: [] }, ACTOR);
+  const workLater = L.createTask({ title: 'Work later', ...human, goal_id: gWork.id, due: '2026-11-25', after: [] }, ACTOR);
+  const researchSooner = L.createTask({ title: 'Research sooner', ...human, goal_id: gResearch.id, due: '2026-11-20', after: [] }, ACTOR);
+  const out = timetableFor(L);
+  assert.deepEqual(
+    out.blocks.map((b) => b.task_id),
+    [researchSooner.id, workLater.id, jobHunt.id, noProfile.id, unlisted.id],
+  );
+  L.close();
 });
