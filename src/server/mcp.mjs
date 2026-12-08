@@ -36,7 +36,7 @@ import { githubWebhook } from './github.mjs';
 import { githubItems, githubMergedOpen, githubPolicy, GITHUB_KINDS, GITHUB_STATES, GITHUB_LIST_DEFAULT, GITHUB_LIST_MAX } from '../ledger/github.mjs';
 import { readSettings, writeSettings, weekBands, LIMIT_DEFAULTS } from '../ledger/settings.mjs';
 import { freeTimeFor, bookingPlaceProblems, FREE_TIME_MAX_DAYS } from '../ledger/freetime.mjs';
-import { timetableFor, TIMETABLE_MAX_DAYS } from '../ledger/timetable.mjs';
+import { timetableFor, TIMETABLE_MAX_DAYS, DEFAULT_ESTIMATE_MIN } from '../ledger/timetable.mjs';
 import { collectWays, searchWays, waysFrom } from '../transit/route.mjs';
 import {
   readContext, writeNote, noteRecordChanges, secretaryConfigured, finishPeopleImport, readProfileDefaults, writeProfileDefaults, profileFolders, PROFILE_FIELDS, RECORD_TEXT_CHARS,
@@ -555,7 +555,8 @@ function buildServer(ledger, device, knowledge, thread = null, secretaryDevice =
         'check and book; it books nothing. from and to as in schedule, but from defaults to tomorrow; at most ' +
         `${TIMETABLE_MAX_DAYS} days. Drafted are the open tasks that take the person's time (human, human_with_ai), ready or ` +
         'running, not delegated, with every task before them closed, for the minutes their estimate has left after ' +
-        'their bookings from now on; first by the order the person gave (priority, 1 first; none after), then nearer due ' +
+        `their bookings from now on (a task with no estimate_min is drafted as ${DEFAULT_ESTIMATE_MIN} minutes, with estimated: true on its block); ` +
+        'first by the order the person gave (priority, 1 first; none after), then nearer due ' +
         'dates (the task\'s or its goal\'s). A task with only_at home goes only in free time at home. A band of the week type with a ' +
         "profile takes only that profile's tasks and is filled first. A block is block_min_minutes to " +
         'block_max_minutes long; a task gets one block a day, none on a day it is already booked, and the daily cap is ' +
@@ -569,13 +570,14 @@ function buildServer(ledger, device, knowledge, thread = null, secretaryDevice =
         'link to the search): put note in the booking and in the calendar event\'s description. replan: true lets the task bookings warifuri made in the period (from now on, not ' +
         'moved by the person in the calendar) move; fixed bookings never move; the oldest bookings are kept first and the ' +
         'newest go first when a task would miss its due date. Returns { from, to, limits, blocks: [{ kind (task or habit), ' +
-        'task_id or habit_id, title, goal, profile, due, human_led, starts_at, ends_at, minutes, booking_id?, spare? }] (booking_id: ' +
-        'move that booking here with book and its id; without it, a new booking), travel: [{ title, from, to, starts_at, ' +
+        'task_id or habit_id, title, goal, profile, due, human_led, starts_at, ends_at, minutes, booking_id?, spare?, estimated? }] (booking_id: ' +
+        `move that booking here with book and its id; without it, a new booking; estimated: true when ${DEFAULT_ESTIMATE_MIN} minutes was assumed ` +
+        'for a task with no estimate_min), travel: [{ title, from, to, starts_at, ' +
         'ends_at, minutes, short?, route?, note?, booking_id? }] (book as kind travel with note; short: the way does not fit before the booking), ' +
         'unbook: [{ booking_id, kind, title, starts_at, ends_at }] (warifuri\'s bookings no longer needed), changes: [{ kind, ' +
         'booking_id, task_id?, title, before, after, line }] (each booking put, moved or taken away, with a line to show ' +
-        'the person), left: [{ task_id, title, left_min, reason, misses_due? }] (tasks that got no block, and tasks with no ' +
-        'estimate; misses_due: true with due when its due date falls in the period, the case to ask the person about), ' +
+        'the person), left: [{ task_id, title, left_min, reason, misses_due? }] (tasks that got no block; ' +
+        'misses_due: true with due when its due date falls in the period, the case to ask the person about), ' +
         'habits_left (habits that fit nowhere) }.',
       inputSchema: { from: z.string().min(1).optional(), to: z.string().min(1).optional(), replan: z.boolean().optional() },
       annotations: readOnly,
