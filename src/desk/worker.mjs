@@ -10,10 +10,12 @@
 //
 // Nothing typed and no page content is kept in the log: an id, who asked, the times, the
 // outcome, the number of turns, the number of refused tool calls and the cost.
-import { spawn } from 'node:child_process';
 import { appendFile, mkdir, readdir, rename, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+// The same two as the secretary's own runs of claude: on Windows `claude` is npm's .cmd
+// shim, which needs the shell, and only taskkill ends the tree behind it.
+import { defaultSpawn, kill as killTree } from '../secretary/secretary.mjs';
 import { REQUESTERS, beginTask, endTask, readDesk } from './state.mjs';
 
 export const TASK_MAX = 2000;
@@ -216,6 +218,8 @@ async function trashOld({ reportsDir, trashDir, now }) {
 //   pollMs:     how often the state is looked at, for an owner who took over.
 //   graceMs:    how long the worker gets to end after SIGTERM before SIGKILL.
 //   trashDir:   where old reports go.
+//   platform:   which platform the worker is started on (how `claude` is run and ended).
+//   kill:       how the worker is ended, when it must stop half way.
 function hands(io) {
   const {
     stateDir,
@@ -228,21 +232,22 @@ function hands(io) {
     pollMs = 2000,
     graceMs = 5000,
     trashDir = join(homedir(), '.trash'),
+    platform = process.platform,
     now = Date.now,
     random = Math.random,
     alive,
     kill,
   } = io ?? {};
-  return { stateDir, settings, claudeBin, env, workDir, reach, signal, pollMs, graceMs, trashDir, now, random, alive, kill };
+  return { stateDir, settings, claudeBin, env, workDir, reach, signal, pollMs, graceMs, trashDir, platform, now, random, alive, kill };
 }
 
 // Runs the worker until it ends or `stopWhen` says why it must stop.
 // Resolves to { code, out, err, stopped } (stopped: the reason, or null).
-function work({ bin, args, cwd, env, input, limitMs, graceMs, pollMs, signal, heldByOwner }) {
+function work({ bin, args, cwd, env, input, limitMs, graceMs, pollMs, signal, heldByOwner, platform, kill = killTree }) {
   return new Promise((resolve) => {
     let child;
     try {
-      child = spawn(bin, args, { cwd, env, stdio: ['pipe', 'pipe', 'pipe'] });
+      child = defaultSpawn(bin, args, { cwd, env, stdio: ['pipe', 'pipe', 'pipe'], platform });
     } catch (err) {
       resolve({ code: null, out: '', err: err.message, stopped: null });
       return;
@@ -254,7 +259,7 @@ function work({ bin, args, cwd, env, input, limitMs, graceMs, pollMs, signal, he
     const stop = (reason) => {
       if (stopped) return;
       stopped = reason;
-      child.kill('SIGTERM');
+      kill(child, platform);
       force = setTimeout(() => child.kill('SIGKILL'), graceMs);
     };
     const timer = setTimeout(() => stop('timeout'), limitMs);
@@ -349,6 +354,8 @@ export async function runTask({ task, minutes, by = BY_DEFAULT }, io) {
     pollMs: h.pollMs,
     signal: h.signal,
     heldByOwner: async () => (await readDesk(h)).holder === 'owner',
+    platform: h.platform,
+    ...(h.kill ? { kill: h.kill } : {}),
   });
 
   let envelope = null;
