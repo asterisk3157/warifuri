@@ -43,6 +43,11 @@
 //   long as that leaves fewer tasks missing it. A block that takes the place of a booking let
 //   go of the same task carries its booking_id (move it); the bookings let go and not taken
 //   are in unbook. changes lists each booking put, moved or taken away, before and after.
+// - 埋める枠 (fill_task in settings.priorities): when set, that one task is drafted alone (研究
+//   as one standing task, whose bookings carry no detail until an agent proposes it), and no
+//   other task is: their time is booked by whoever takes them (agent_book_profiles). It has
+//   no estimate to use up: it fills the free time of the weekdays up to the daily cap, in
+//   blocks of block_max_minutes, more than one a day. Saturday and Sunday get none of it.
 
 import { freeTime, whereaboutsFor } from './freetime.mjs';
 import { homeNames, travelMinutes, awayParts } from './whereabouts.mjs';
@@ -108,6 +113,8 @@ export function planTimetable({ days, bands = [], tasks, limits }) {
   };
   const dow = (day) => dayOf(day).getDay();
   const order = [...days.filter((d) => ![0, 6].includes(dow(d))), ...days.filter((d) => dow(d) === 6), ...days.filter((d) => dow(d) === 0)];
+  // A fill task takes the free time of the weekdays: more than one block a day, none at the weekend.
+  const takes = (t, day, used) => left.get(t.task_id) > 0 && (t.fill ? ![0, 6].includes(dow(day)) : !used.has(t.task_id));
   const dueOf = (t) => (t.due ? ms(t.due) : Infinity);
   // The minutes placed for a task that end by its due date.
   const beforeDue = (t) => blocks.filter((b) => b.task_id === t.task_id && ms(b.ends_at) <= dueOf(t)).reduce((n, b) => n + b.minutes, 0);
@@ -128,7 +135,7 @@ export function planTimetable({ days, bands = [], tasks, limits }) {
       const start = dayOf(day).getTime();
       const soon = new Date(start);
       soon.setDate(soon.getDate() + SPARE_DAYS);
-      const fits = (t, piece) => left.get(t.task_id) > 0 && !used.has(t.task_id) && (piece.profile === null || t.profile === piece.profile)
+      const fits = (t, piece) => takes(t, day, used) && (piece.profile === null || t.profile === piece.profile)
         && (t.only_at !== 'home' || piece.home) && dueOf(t) > start && dueOf(t) <= soon.getTime() && beforeDue(t) < t.remaining_min;
       spare: for (const piece of pieces) {
         for (const t of tasks) {
@@ -151,7 +158,7 @@ export function planTimetable({ days, bands = [], tasks, limits }) {
     for (const piece of pieces) {
       let at = piece.s;
       while ((piece.e - at) / MIN >= minLen && budget >= minLen) {
-        const t = tasks.find((x) => left.get(x.task_id) > 0 && !used.has(x.task_id) && (piece.profile === null || x.profile === piece.profile)
+        const t = tasks.find((x) => takes(x, day, used) && (piece.profile === null || x.profile === piece.profile)
           && (x.only_at !== 'home' || piece.home));
         if (!t) break;
         const minutes = Math.min(Math.max(left.get(t.task_id), minLen), maxLen, (piece.e - at) / MIN, budget);
@@ -159,7 +166,7 @@ export function planTimetable({ days, bands = [], tasks, limits }) {
         blocks.push({
           kind: 'task', task_id: t.task_id, title: t.title, goal: t.goal, profile: t.profile, due: t.due, human_led: t.human_led,
           starts_at: iso(at), ends_at: iso(at + minutes * MIN), minutes,
-          ...(t.estimated ? { estimated: true } : {}),
+          ...(t.estimated ? { estimated: true } : {}), ...(t.fill ? { fill: true } : {}),
         });
         left.set(t.task_id, Math.max(0, left.get(t.task_id) - minutes));
         used.add(t.task_id);
@@ -172,7 +179,7 @@ export function planTimetable({ days, bands = [], tasks, limits }) {
   blocks.sort((a, b) => a.starts_at.localeCompare(b.starts_at));
   return {
     blocks,
-    left: tasks.filter((t) => !placed.has(t.task_id)).map((t) => ({
+    left: tasks.filter((t) => !t.fill && !placed.has(t.task_id)).map((t) => ({
       task_id: t.task_id, title: t.title, left_min: t.remaining_min, reason: t.only_at === 'home' ? '家にいる空きに入らなかった' : '空きに入らなかった',
     })),
   };
@@ -325,9 +332,18 @@ export function timetableFor(ledger, { from, to, replan = false, ways } = {}) {
     ...board.unassigned.map((t) => ({ t, g: null })),
   ];
   const draftable = [];
+  const fillTask = settings.priorities?.fill_task ?? null;
   rows.forEach(({ t, g }, i) => {
+    if (fillTask !== null && t.id !== fillTask) return;
     if (!HUMAN_TIME_MODES.includes(t.mode) || !['ready', 'running'].includes(t.state) || t.delegated) return;
     if (ledger.openBefore(t.id).length > 0) return;
+    if (fillTask !== null) {
+      draftable.push({
+        task_id: t.id, title: t.title, goal: g ? { id: g.id, title: g.title } : null, profile: t.profile ?? null,
+        due: null, human_led: Boolean(g?.human_led), estimate_min: Infinity, order: i, only_at: t.only_at ?? null, priority: null, fill: true,
+      });
+      return;
+    }
     const estimated = !t.estimate_min;
     const due = [t.due, g?.due].filter(Boolean).sort((a, b) => dueMs(a) - dueMs(b))[0] ?? null;
     draftable.push({
@@ -422,7 +438,7 @@ export function timetableFor(ledger, { from, to, replan = false, ways } = {}) {
     const gone = movable.filter((b) => !keep.includes(b));
     const bookedMin = minutesOf(aheadBookings.filter((b) => !gone.some((g) => g.id === b.id)));
     const tasks = draftable
-      .map(({ order, estimate_min, ...t }) => ({ ...t, remaining_min: Math.round(estimate_min - (bookedMin.get(t.task_id) ?? 0)) }))
+      .map(({ order, estimate_min, ...t }) => ({ ...t, remaining_min: t.fill ? Infinity : Math.round(estimate_min - (bookedMin.get(t.task_id) ?? 0)) }))
       .filter((t) => t.remaining_min > 0);
     const bookings = [...stays.filter((b) => !gone.includes(b)), ...travelBusy];
     const capped = freeTime({ from: fromMs, to: toMs, limits, bookings, habits });

@@ -57,7 +57,7 @@ const DEFAULTS = {
   week: { slots: [] },
   onboarding: { state: null },
   github: { owners: [], others: 'skip' },
-  priorities: { profiles: [] },
+  priorities: { profiles: [], fill_task: null, agent_book_profiles: [] },
 };
 
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$|^24:00$/;
@@ -275,13 +275,33 @@ function checkGithub(value, problems) {
   return out;
 }
 
-// priorities: { profiles: [name | [names]] }: the order of profiles when drafting a timetable.
-// Earlier entries come first; an array of names shares the same rank (e.g. [["仕事", "研究"], "就活"]).
-// Unlisted profiles and tasks with no profile come after the listed ones.
+// priorities: { profiles: [name | [names]], fill_task: task id | null, agent_book_profiles: [names] }:
+// how a timetable is drafted. profiles: the order of profiles. Earlier entries come first; an
+// array of names shares the same rank (e.g. [["仕事", "研究"], "就活"]). Unlisted profiles and
+// tasks with no profile come after the listed ones. fill_task: when set, the timetable drafts
+// that one task alone and fills the free time of the weekdays with it (研究 as one standing
+// task), and drafts no other task. agent_book_profiles: the profiles whose task bookings any
+// device may put, move and remove while the secretary runs (an agent books the work it took).
+// Only the fields given change.
 function checkPriorities(value, problems) {
-  if (!isObject(value)) return refuse(problems, 'priorities は { profiles: [...] } の形です');
-  unknownKeys(value, ['profiles'], 'priorities ', problems);
-  if (value.profiles === undefined) return {};
+  if (!isObject(value)) return refuse(problems, 'priorities は { profiles: [...], fill_task, agent_book_profiles: [...] } の形です');
+  unknownKeys(value, ['profiles', 'fill_task', 'agent_book_profiles'], 'priorities ', problems);
+  const out = {};
+  if (value.fill_task !== undefined) {
+    if (value.fill_task === null) out.fill_task = null;
+    else {
+      const id = line(value.fill_task, 'priorities.fill_task', PLACE_NAME_MAX, problems);
+      if (id !== null) out.fill_task = id;
+    }
+  }
+  if (value.agent_book_profiles !== undefined) {
+    if (!Array.isArray(value.agent_book_profiles)) problems.push('priorities.agent_book_profiles はプロフィール名の配列です');
+    else {
+      if (value.agent_book_profiles.length > PRIORITY_PROFILES_MAX) problems.push(`priorities.agent_book_profiles は ${PRIORITY_PROFILES_MAX} 件までです`);
+      out.agent_book_profiles = value.agent_book_profiles.map((x, i) => line(x, `priorities.agent_book_profiles の ${i + 1} 件目`, PLACE_NAME_MAX, problems));
+    }
+  }
+  if (value.profiles === undefined) return out;
   if (!Array.isArray(value.profiles)) return refuse(problems, 'priorities.profiles は配列です');
   if (value.profiles.length > PRIORITY_PROFILES_MAX) problems.push(`priorities.profiles は ${PRIORITY_PROFILES_MAX} 件までです`);
   const seen = new Set();
@@ -294,6 +314,7 @@ function checkPriorities(value, problems) {
     return name;
   };
   return {
+    ...out,
     profiles: value.profiles.map((x, i) => {
       const label = `priorities.profiles の ${i + 1} 件目`;
       if (typeof x === 'string') return take(x, label);
