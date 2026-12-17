@@ -184,3 +184,39 @@ test('on the ledger: priorities.profiles ranks profiles with ties broken by due 
   );
   L.close();
 });
+
+test('a fill task takes the free time of the weekdays in more than one block a day, up to the cap, and none on Saturday', () => {
+  const days = [
+    { date: '2026-11-02', budget_min: 300, free: [{ starts_at: at('09:00'), ends_at: at('17:00') }], habits_to_place: [], booked_task_ids: ['r'] },
+    { date: '2026-11-07', budget_min: 480, free: [{ starts_at: at('09:00', '2026-11-07'), ends_at: at('17:00', '2026-11-07') }], habits_to_place: [], booked_task_ids: [] },
+  ];
+  const { blocks, left } = planTimetable({ days, tasks: [task('r', Infinity, { fill: true })], limits: LIMIT_DEFAULTS });
+  assert.deepEqual(spans(blocks), [
+    ['r', utc('09:00'), utc('11:00')],
+    ['r', utc('11:00'), utc('13:00')],
+    ['r', utc('13:00'), utc('14:00')], // the cap of 300 minutes
+  ]);
+  assert.ok(blocks.every((b) => b.fill === true && b.estimated === undefined));
+  assert.deepEqual(left, []);
+});
+
+test('on the ledger: with fill_task set, only that task is drafted; the work an agent booked stays in a replan', () => {
+  // Now: Sunday 2026-11-01 22:00 in Tokyo; the draft is Monday.
+  const L = openLedger(':memory:', { now: () => new Date(at('22:00', '2026-11-01')) });
+  const human = { mode: 'human', done_when: 'done', estimate_min: 60 };
+  const goal = (title, profile) => L.createGoal({ title, mode: 'human', outcome: 'o', due: '2026-12-31', profile }, ACTOR);
+  const research = L.createTask({ title: '研究', mode: 'human', done_when: '続く', goal_id: goal('Research', '研究').id }, ACTOR);
+  const work = L.createTask({ title: 'Work', ...human, goal_id: goal('Work goal', '仕事').id, after: [] }, ACTOR);
+  L.createTask({ title: 'Club', ...human, goal_id: goal('Club goal', 'サークル').id, after: [] }, ACTOR);
+  writeSettings(L, { priorities: { fill_task: research.id, agent_book_profiles: ['仕事'] } }, {}, ACTOR);
+  const booked = L.book({ kind: 'task', task_id: work.id, starts_at: at('09:00'), ends_at: at('11:00') }, ACTOR);
+  const out = timetableFor(L, { replan: true });
+  assert.ok(out.blocks.length > 1);
+  assert.ok(out.blocks.every((b) => b.task_id === research.id && b.fill === true && b.title === '研究'));
+  // The work booking is neither moved nor taken away, and the blocks of 研究 keep clear of it.
+  assert.deepEqual(out.unbook, []);
+  assert.ok(out.changes.every((c) => c.task_id === research.id));
+  assert.ok(out.blocks.every((b) => b.ends_at <= booked.booking.starts_at || b.starts_at >= booked.booking.ends_at));
+  assert.deepEqual(out.left, []);
+  L.close();
+});

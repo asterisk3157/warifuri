@@ -558,7 +558,9 @@ function buildServer(ledger, device, knowledge, thread = null, secretaryDevice =
         `their bookings from now on (a task with no estimate_min is drafted as ${DEFAULT_ESTIMATE_MIN} minutes, with estimated: true on its block); ` +
         `first by the order the person gave (priority, 1 first; none after), then urgent tasks (due within ${URGENT_DAYS} days of now or overdue), ` +
         "then the profile order in settings (priorities.profiles; unlisted profiles and tasks with no profile come after), then nearer due " +
-        'dates (the task\'s or its goal\'s), then board order. A task with only_at home goes only in free time at home. A band of the week type with a ' +
+        'dates (the task\'s or its goal\'s), then board order. With settings.priorities.fill_task set, that one task is drafted ' +
+        'alone (fill: true on its blocks) and no other task is: it fills the free time of the weekdays up to the daily cap, in blocks of ' +
+        'block_max_minutes, more than one a day, none at the weekend, and the bookings of other tasks stay as they are. A task with only_at home goes only in free time at home. A band of the week type with a ' +
         "profile takes only that profile's tasks and is filled first. A block is block_min_minutes to " +
         'block_max_minutes long; a task gets one block a day, none on a day it is already booked, and the daily cap is ' +
         'kept, so the day is not filled for its own sake. Weekdays are filled first; Saturday takes what did not fit. Sunday has no ' +
@@ -703,13 +705,32 @@ function registerWriteTools(server, ledger, device, { write, writer, knowledge, 
   // Whether the secretary runs: a secretary device is set and, when the conversation is
   // given, it can answer. Bookings go through it only then, so nobody is left without a way.
   const secretaryRuns = typeof secretaryDevice === 'string' && (chat ? chat.on : true);
+  // The exceptions to 原則23 the person set (settings.priorities): any device may put, move and
+  // remove the task bookings of agent_book_profiles (the agent that took the work books its
+  // time), and may write the note of a booking of the fill task (an agent fills in what that
+  // block of 研究 is for).
+  const agentMayBook = (name, args) => {
+    const { fill_task: fillTask, agent_book_profiles: profiles } = readSettings(ledger).priorities;
+    const profileOf = (taskId) => (taskId ? ledger.get(taskId)?.profile ?? null : null);
+    const ours = (taskId) => {
+      const profile = profileOf(taskId);
+      return profile !== null && (profiles ?? []).includes(profile);
+    };
+    const before = args.id ? ledger.getBooking(args.id) : null;
+    if (name === 'unbook') return before?.kind === 'task' && ours(before.task_id);
+    if (!args.id) return (args.kind ?? 'task') === 'task' && ours(args.task_id);
+    if (!before || before.kind !== 'task') return false;
+    const changed = Object.keys(given(args)).filter((k) => k !== 'id');
+    if (fillTask && before.task_id === fillTask && changed.every((k) => k === 'note')) return true;
+    return ours(before.task_id) && (args.task_id === undefined || ours(args.task_id)) && (args.kind === undefined || args.kind === 'task');
+  };
   // The secretary's tools refuse other devices (and everyone while the secretary is off).
   const onlyFor = (name, fn) => {
     if (BOOKING_TOOLS.has(name)) {
       if (!secretaryRuns || device.name === secretaryDevice) return fn;
-      return async () => refusal([
+      return async (args) => (agentMayBook(name, args) ? fn(args) : refusal([
         `秘書が有効なので、予定は秘書が決めます(原則23)。${name} の代わりに ask_secretary で、何に、どれくらいの長さ、いつまでに、希望の時間帯(本人が日時を決めているならその日時)を渡して頼んでください`,
-      ]);
+      ]));
     }
     if (!SECRETARY_TOOLS.has(name) || secretaryDevice === undefined || device.name === secretaryDevice) return fn;
     const why = secretaryDevice === null
@@ -1542,7 +1563,9 @@ function registerWriteTools(server, ledger, device, { write, writer, knowledge, 
       'booking has it. external_id needs source. note: a note, such as an outside event\'s description; location: where it is ' +
       '(put a place the person named here, not in the title); organizer: who made it (such as an email address). A new ' +
       'booking made here without source and organizer is marked as made by the secretary, or by this device. ' +
-      'A task with only_at home is refused at a time the person is not at home (see free_time).',
+      'A task with only_at home is refused at a time the person is not at home (see free_time). While the secretary runs, ' +
+      'other devices may book only the tasks of settings.priorities.agent_book_profiles, and change only the note of a ' +
+      'booking of settings.priorities.fill_task; the rest goes through ask_secretary.',
     {
       id: z.string().min(1).optional(),
       kind: z.enum(BOOKING_KINDS).optional(),
@@ -1578,7 +1601,8 @@ function registerWriteTools(server, ledger, device, { write, writer, knowledge, 
   tool(
     'ask_secretary',
     'Ask the secretary for something, while the secretary runs (board shows secretary: on). Above all for time: ' +
-      'the secretary alone books, moves and removes bookings then (book and unbook refuse other devices). Do not ' +
+      'the secretary alone books, moves and removes bookings then (book and unbook refuse other devices, but for the exceptions ' +
+      'in settings.priorities: agent_book_profiles and the note of fill_task). Do not ' +
       'pick the time yourself: give what it is for (task_id), how long (minutes), by when (by), and what is ' +
       'preferred (prefer, such as mornings); when the person already set the time, give starts_at and ends_at. ' +
       'The secretary adds it to the person\'s plan and books it, and the reply says what went when; a task only agents ' +
@@ -1817,9 +1841,12 @@ function registerWriteTools(server, ledger, device, { write, writer, knowledge, 
       'github: { owners: [{ name, read }], others } for whose pull requests and issues are taken in from GitHub: name is a ' +
       "user or an organization, read true to take its events in and false to drop them; others ('read' or 'skip', " +
       "default 'skip') is what is done with an owner not listed; owners is replaced as given, and a change holds from the next event. " +
-      'priorities: { profiles: [profile or [profiles]] } for the order of profiles when drafting a timetable: earlier entries ' +
-      'come first, an array of names shares the same rank (e.g. [["work", "research"], "other"]), and unlisted profiles and ' +
-      'tasks with no profile come after; replaced as given. ' +
+      'priorities: { profiles: [profile or [profiles]], fill_task, agent_book_profiles: [profiles] } for drafting a timetable: ' +
+      'profiles is the order of profiles (earlier entries come first, an array of names shares the same rank, e.g. ' +
+      '[["work", "research"], "other"], and unlisted profiles and tasks with no profile come after); fill_task, a task id or null, ' +
+      'is the one task the timetable fills the free time of the weekdays with, drafting no other; agent_book_profiles are the ' +
+      'profiles whose task bookings any device may book and unbook while the secretary runs (the agent that took the work books ' +
+      'its time), and any device may also write the note of a booking of fill_task; only the fields given change. ' +
       'A section given as null goes back to its defaults.',
     {
       life: z.record(z.string(), z.unknown()).nullable().optional(),

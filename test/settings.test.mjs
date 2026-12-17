@@ -37,8 +37,8 @@ test('unset settings read as their defaults, and say which fields are unset', (t
   assert.deepEqual(s.limits, { day_max_hours: 8, block_min_minutes: 30, block_max_minutes: 120, earliest: '09:00', latest: '21:00' });
   assert.deepEqual(s.limits, LIMIT_DEFAULTS);
   assert.deepEqual(s.calendar, { skip: [] });
-  assert.deepEqual(s.priorities, { profiles: [] });
-  assert.deepEqual(s.defaults, { life: ['rules'], places: ['places', 'travel'], limits: Object.keys(LIMIT_DEFAULTS), calendar: ['skip'], week: ['slots'], onboarding: ['state'], github: ['owners', 'others'], priorities: ['profiles'] });
+  assert.deepEqual(s.priorities, { profiles: [], fill_task: null, agent_book_profiles: [] });
+  assert.deepEqual(s.defaults, { life: ['rules'], places: ['places', 'travel'], limits: Object.keys(LIMIT_DEFAULTS), calendar: ['skip'], week: ['slots'], onboarding: ['state'], github: ['owners', 'others'], priorities: ['profiles', 'fill_task', 'agent_book_profiles'] });
   // The profile written by the Web screen is a different section and is not touched.
   L.setSettings('profile', { name: 'Aoi' }, AGENT);
   assert.deepEqual(readSettings(L).life, { rules: [] });
@@ -207,7 +207,7 @@ test('MCP: settings reads with no section, writes as the device, and refuses lim
   assert.deepEqual(ledger.records('life').map((r) => [r.actor, r.device]), [['device-key', 'laptop']]);
 
   const prio = await call({ priorities: { profiles: [['仕事', '研究'], '就活'] } });
-  assert.deepEqual(prio.data.priorities, { profiles: [['仕事', '研究'], '就活'] });
+  assert.deepEqual(prio.data.priorities, { profiles: [['仕事', '研究'], '就活'], fill_task: null, agent_book_profiles: [] });
 
   const no = await call({ limits: { day_max_hours: 4 } });
   assert.equal(no.res.isError, true);
@@ -256,16 +256,16 @@ test('onboarding: due on a new install, while asking, and not once done, skipped
 test('priorities: profile order accepts strings and tied arrays, checks shape and duplicates, and resets with null', (t) => {
   const L = fresh(t);
   const out = writeSettings(L, { priorities: { profiles: [[' 仕事 ', '研究'], ' 就活 '] } }, {}, AGENT);
-  assert.deepEqual(out.priorities, { profiles: [['仕事', '研究'], '就活'] });
-  assert.deepEqual(out.defaults.priorities, []);
+  assert.deepEqual(out.priorities, { profiles: [['仕事', '研究'], '就活'], fill_task: null, agent_book_profiles: [] });
+  assert.deepEqual(out.defaults.priorities, ['fill_task', 'agent_book_profiles']);
   assert.deepEqual(L.records('priorities').map((r) => [r.entity, r.action]), [['settings', 'update']]);
 
-  assert.deepEqual(writeSettings(L, { priorities: { profiles: [] } }, {}, AGENT).priorities, { profiles: [] });
+  assert.deepEqual(writeSettings(L, { priorities: { profiles: [] } }, {}, AGENT).priorities, { profiles: [], fill_task: null, agent_book_profiles: [] });
   const reset = writeSettings(L, { priorities: null }, {}, AGENT);
-  assert.deepEqual(reset.priorities, { profiles: [] });
-  assert.deepEqual(reset.defaults.priorities, ['profiles']);
+  assert.deepEqual(reset.priorities, { profiles: [], fill_task: null, agent_book_profiles: [] });
+  assert.deepEqual(reset.defaults.priorities, ['profiles', 'fill_task', 'agent_book_profiles']);
 
-  assert.throws(() => writeSettings(L, { priorities: 'x' }, {}, AGENT), /priorities は \{ profiles: \[\.\.\.\] \} の形です/);
+  assert.throws(() => writeSettings(L, { priorities: 'x' }, {}, AGENT), /priorities は \{ profiles: \[\.\.\.\], fill_task, agent_book_profiles: \[\.\.\.\] \} の形です/);
   assert.throws(() => writeSettings(L, { priorities: { profiles: ['仕事'], extra: 1 } }, {}, AGENT), /extra は書けません/);
   assert.throws(() => writeSettings(L, { priorities: { profiles: '仕事' } }, {}, AGENT), /priorities\.profiles は配列です/);
   assert.throws(
@@ -284,4 +284,15 @@ test('priorities: profile order accepts strings and tied arrays, checks shape an
   assert.throws(() => writeSettings(L, { priorities: { profiles: ['仕事', '仕事'] } }, {}, AGENT), /プロフィール 仕事 が2回あります/);
   assert.throws(() => writeSettings(L, { priorities: { profiles: [['仕事', '仕事']] } }, {}, AGENT), /プロフィール 仕事 が2回あります/);
   assert.throws(() => writeSettings(L, { priorities: { profiles: [['仕事', '研究'], '仕事'] } }, {}, AGENT), /プロフィール 仕事 が2回あります/);
+});
+
+test('priorities: fill_task and agent_book_profiles are checked, change alone, and reset with null', (t) => {
+  const L = fresh(t);
+  writeSettings(L, { priorities: { profiles: ['研究'] } }, {}, AGENT);
+  const out = writeSettings(L, { priorities: { fill_task: ' t_1 ', agent_book_profiles: [' 仕事 '] } }, {}, AGENT);
+  assert.deepEqual(out.priorities, { profiles: ['研究'], fill_task: 't_1', agent_book_profiles: ['仕事'] });
+  assert.deepEqual(writeSettings(L, { priorities: { fill_task: null } }, {}, AGENT).priorities.fill_task, null);
+  assert.throws(() => writeSettings(L, { priorities: { fill_task: '' } }, {}, AGENT), /priorities\.fill_taskが空です/);
+  assert.throws(() => writeSettings(L, { priorities: { agent_book_profiles: '仕事' } }, {}, AGENT), /agent_book_profiles はプロフィール名の配列です/);
+  assert.throws(() => writeSettings(L, { priorities: { agent_book_profiles: [1] } }, {}, AGENT), /agent_book_profiles の 1 件目は文字列です/);
 });

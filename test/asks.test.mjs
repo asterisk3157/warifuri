@@ -15,6 +15,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { openLedger, LedgerError } from '../src/ledger/ledger.mjs';
 import { MIGRATIONS, SCHEMA_VERSION } from '../src/ledger/schema.mjs';
 import { createServer } from '../src/server/mcp.mjs';
+import { writeSettings } from '../src/ledger/settings.mjs';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'warifuri-asks-'));
 after(() => fs.rmSync(tmp, { recursive: true, force: true }));
@@ -500,4 +501,49 @@ test('while the secretary runs, only it books; the others ask it with ask_secret
   assert.deepEqual(await api({ secretaryDevice: 'secretary', chat: chat(false) }), { status: 200, body: { secretary: 'off' } });
   assert.deepEqual(await api({ secretaryDevice: null }), { status: 200, body: { secretary: 'off' } });
   assert.equal((await api({ secretaryDevice: 'secretary' }, 'wf_wrong')).status, 401);
+});
+
+test('while the secretary runs, an agent books the tasks of agent_book_profiles and writes the note of the fill task, and nothing else', async (t) => {
+  const ledger = openLedger(':memory:', { now: ticking() });
+  const keys = { laptop: ledger.issueKey('laptop', { actor: 'cli' }).key };
+  const server = createServer({ ledger, secretaryDevice: 'secretary', chat: { on: true, request: async () => ({ request: { id: 'm_1' }, reply: { body: 'ok' } }) } });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const client = new Client({ name: 'test', version: '0' });
+  t.after(async () => {
+    await client.close();
+    server.closeAllConnections();
+    await new Promise((r) => server.close(r));
+    ledger.close();
+  });
+  await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${server.address().port}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${keys.laptop}` } } }));
+  const ACTOR = { actor: 'human' };
+  const goal = (profile) => ledger.createGoal({ title: profile, mode: 'human', outcome: 'o', due: '2026-12-31', profile }, ACTOR);
+  const work = ledger.createTask({ title: '資料', mode: 'human', done_when: 'd', goal_id: goal('仕事').id }, ACTOR);
+  const club = ledger.createTask({ title: '部の会計', mode: 'human', done_when: 'd', goal_id: goal('サークル').id }, ACTOR);
+  const research = ledger.createTask({ title: '研究', mode: 'human', done_when: 'd', goal_id: goal('研究').id }, ACTOR);
+  const span = { starts_at: '2026-10-30T10:00:00+09:00', ends_at: '2026-10-30T12:00:00+09:00' };
+  const call = (name, args) => client.callTool({ name, arguments: args });
+  const refused = (out) => out.isError === true && /予定は秘書が決めます/.test(out.content[0].text);
+
+  // Not set: every booking goes through the secretary, as before.
+  assert.ok(refused(await call('book', { kind: 'task', task_id: work.id, ...span })));
+  writeSettings(ledger, { priorities: { fill_task: research.id, agent_book_profiles: ['仕事'] } }, {}, ACTOR);
+
+  const made = await call('book', { kind: 'task', task_id: work.id, ...span });
+  assert.equal(made.isError, undefined);
+  const id = made.structuredContent.booking.id;
+  assert.equal((await call('book', { id, starts_at: '2026-10-30T13:00:00+09:00', ends_at: '2026-10-30T15:00:00+09:00' })).isError, undefined);
+  assert.ok(refused(await call('book', { id, task_id: club.id })));
+  assert.ok(refused(await call('book', { kind: 'task', task_id: club.id, ...span })));
+  assert.ok(refused(await call('book', { kind: 'fixed', title: '打ち合わせ', ...span })));
+
+  // The fill task's booking: its note only.
+  const fill = ledger.book({ kind: 'task', task_id: research.id, starts_at: '2026-10-31T10:00:00+09:00', ends_at: '2026-10-31T12:00:00+09:00' }, ACTOR).booking;
+  const noted = await call('book', { id: fill.id, note: '論文を読む' });
+  assert.equal(noted.isError, undefined);
+  assert.equal(noted.structuredContent.booking.note, '論文を読む');
+  assert.ok(refused(await call('book', { id: fill.id, starts_at: '2026-10-31T13:00:00+09:00', ends_at: '2026-10-31T15:00:00+09:00' })));
+  assert.ok(refused(await call('unbook', { id: fill.id })));
+
+  assert.equal((await call('unbook', { id })).isError, undefined);
 });
