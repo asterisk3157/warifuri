@@ -23,7 +23,9 @@
 // (required) it works as a device without a scope does, with places, holds and the hooks. A
 // profile in hide is not seen at all, titles included, and so cannot be hidden in part. While
 // anything is hidden, what has no profile is not seen either, since it cannot be told from a
-// hidden one. Its write tools are always AGENT_WRITE_TOOLS. A scope with no kind is a guest's.
+// hidden one. Its write tools are always AGENT_WRITE_TOOLS. With network: true it may also read and
+// replace the map of the home network (構成図), which belongs to no profile and so is shown whole.
+// A scope with no kind is a guest's, and never has the map.
 
 export const HIDE_ITEMS = ['people', 'knowledge', 'details'];
 export const WRITE_TOOLS = ['note', 'ask_secretary', 'prep', 'start', 'release', 'close', 'create_task', 'add_check', 'ask_origin'];
@@ -47,10 +49,13 @@ const isList = (v) => Array.isArray(v) && v.every((s) => typeof s === 'string' &
 export function normalizeScope(input) {
   const problems = [];
   if (input === null || typeof input !== 'object' || Array.isArray(input)) return { problems: ['範囲は { profiles, hide, write, write_profiles } の形です'] };
-  const unknown = Object.keys(input).filter((k) => !['kind', 'profiles', 'hide', 'write', 'write_profiles'].includes(k));
+  const unknown = Object.keys(input).filter((k) => !['kind', 'profiles', 'hide', 'write', 'write_profiles', 'network'].includes(k));
   if (unknown.length) problems.push(`範囲に知らない項目があります: ${unknown.join(', ')}`);
   const kind = input.kind ?? null;
   if (kind !== null && kind !== 'agent') problems.push(`範囲の種類(kind)は agent だけです(${kind})`);
+  const network = input.network ?? false;
+  if (typeof network !== 'boolean') problems.push('network は true か false です');
+  else if (network && kind !== 'agent') problems.push('構成図(network)を許せるのは、エージェント向けの範囲だけです');
   let profiles = null;
   if (input.profiles !== undefined && input.profiles !== null) {
     if (!isList(input.profiles)) problems.push('profiles はプロフィールの名前の一覧です');
@@ -93,6 +98,7 @@ export function normalizeScope(input) {
       hide: Object.fromEntries(Object.entries(hide).map(([p, items]) => [nfc(p), items])),
       write: [...AGENT_WRITE_TOOLS],
       write_profiles: [...new Set((writeProfiles ?? []).map(nfc))],
+      ...(network === true ? { network } : {}),
     };
     for (const [p, items] of Object.entries(agent.hide)) {
       if (items.length < HIDE_ITEMS.length) problems.push(`エージェント向けの範囲では、伏せたプロフィールは題も見せません。${p} の一部だけを伏せることはできません`);

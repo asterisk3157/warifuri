@@ -9,7 +9,8 @@
 // how many it left out; search says nothing, since a count would answer guesses at a title. In
 // the schedule the time of an unseen booking stays, without its title, so the day is not taken
 // for free. Tools that speak of the whole ledger (settings, profiles, keys, reports, activity,
-// stale, the timetable, merging or forgetting people) are not registered.
+// stale, the timetable, merging or forgetting people) are not registered; the map of the home
+// network is, when the scope has network: true.
 
 import { seesProfile, writesProfile, hidesAny, AGENT_WRITE_TOOLS } from '../ledger/scope.mjs';
 import { comparablePath } from '../ledger/paths.mjs';
@@ -300,4 +301,4 @@ const guards = Object.fromEntries([...AGENT_READ_TOOLS, ...AGENT_WRITE_TOOLS].ma
 }));
 
 export const agentRegistrar = (server, ledger, scope, device) =>
-  guardedRegistrar(server, ledger, scope, device, [...AGENT_READ_TOOLS, ...AGENT_WRITE_TOOLS], guards);
+  guardedRegistrar(server, ledger, scope, device, [...AGENT_READ_TOOLS, ...AGENT_WRITE_TOOLS, ...(scope.network ? ['network'] : [])], guards);

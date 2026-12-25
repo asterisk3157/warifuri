@@ -120,6 +120,13 @@ test('agent scope: its form, what it refuses, and that a guest\'s is unchanged',
   assert.equal(seesProfile(normalizeScope({ kind: 'agent', write_profiles: ['個人開発'] }).scope, null), true);
   assert.deepEqual(['個人開発', '研究', '仕事', null].map((p) => writesProfile(scope, p)), [true, false, false, false]);
   assert.equal('kind' in normalizeScope({}).scope, false);
+  // The map is given by name, to an agent alone; a scope stored before it has none.
+  assert.equal('network' in scope, false);
+  const mapped = normalizeScope({ ...AGENT, network: true }).scope;
+  assert.equal(mapped.network, true);
+  assert.deepEqual(parseScope(JSON.stringify(mapped)), mapped);
+  assert.match(why({ network: 'yes' }), /true か false/);
+  assert.match(normalizeScope({ network: true }).problems.join(), /エージェント向けの範囲だけ/);
 });
 
 test('agent scope: the tools it has, and those of the whole ledger it has not', async (t) => {
@@ -130,6 +137,25 @@ test('agent scope: the tools it has, and those of the whole ledger it has not', 
     assert.ok(!names.includes(x), x);
   }
 });
+
+test('agent scope: with network it reads and replaces the map, and gains nothing else', async (t) => {
+  const plain = await (await connect0(t, AGENT)).client.listTools();
+  const { client, call, ledger } = await connect0(t, { ...AGENT, network: true });
+  const names = (r) => r.tools.map((x) => x.name);
+  assert.deepEqual(names(await client.listTools()).filter((x) => !names(plain).includes(x)), ['network']);
+  const map = { nodes: [{ id: 'router', name: 'ルーター', kind: 'router' }], links: [] };
+  const empty = await call('network');
+  assert.equal(empty.data.map, null);
+  const written = await call('network', { map, version: empty.data.version });
+  assert.equal(written.ok, true, written.text);
+  assert.deepEqual((await call('network')).data.map, map);
+  assert.equal((await call('network', { map: null, version: empty.data.version })).ok, false);
+  assert.equal(ledger.records('network').at(-1).device, 'dev');
+});
+const connect0 = async (t, agent) => {
+  const { connect, ledger } = await start(t, { agent });
+  return { ...(await connect('dev')), ledger };
+};
 
 // The same calls by each kind of key: true where it goes through.
 test('agent scope: the writes of the three kinds of key', async (t) => {
@@ -306,7 +332,9 @@ test('agent scope: key add --agent and key scope --agent', () => {
   assert.match(run('key', 'list').stdout, /\[agent: /);
   assert.match(run('key', 'scope', 'dev', '--guest', '--hide', '仕事').stdout, /write: note,ask_secretary,prep/);
   assert.match(run('key', 'scope', 'dev', '--agent', '--hide', '仕事', '--write-profiles', '個人開発').stdout, /^dev {2}agent {2}profiles: all/);
-  for (const args of [['--agent'], ['--agent', '--guest', '--write-profiles', 'a'], ['--agent', '--write', 'note', '--write-profiles', 'a'], ['--agent', '--hide', '仕事=people', '--write-profiles', 'a']]) {
+  assert.match(run('key', 'scope', 'dev', '--agent', '--hide', '仕事', '--write-profiles', '個人開発', '--network').stdout, /write_profiles: 個人開発 {2}network: yes/);
+  assert.doesNotMatch(run('key', 'scope', 'dev', '--agent', '--hide', '仕事', '--write-profiles', '個人開発').stdout, /network/);
+  for (const args of [['--network'], ['--guest', '--network'], ['--agent'], ['--agent', '--guest', '--write-profiles', 'a'], ['--agent', '--write', 'note', '--write-profiles', 'a'], ['--agent', '--hide', '仕事=people', '--write-profiles', 'a']]) {
     assert.notEqual(run('key', 'scope', 'dev', ...args).status, 0, args.join(' '));
   }
   assert.match(run('key', 'scope', 'dev').stdout, /agent {2}profiles/);
