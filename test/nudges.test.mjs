@@ -69,9 +69,9 @@ test('deadline watch: one note for what is new, each stage once, nothing for wha
   assert.equal(told.length, 1, 'one note for all');
   assert.deepEqual(told[0].data.deadline.map((x) => [x.task, x.stage]).sort(), [[report.id, 'd2'], [slides.id, 'd1']].sort());
   assert.equal(told[0].data.urgent, undefined);
-  assert.match(told[0].body, /^締切が近いのに、まだ終わっていないタスクがあります。やりましょう。/);
-  assert.match(told[0].body, /あした 11\/17\(火\)が締切: スライド/);
-  assert.match(told[0].body, /あさって 11\/18\(水\)が締切: 報告書/);
+  assert.match(told[0].body, /^締切が近いタスクがあります。やりましょう。/);
+  assert.match(told[0].body, /あした 11\/17\(火\)まで: スライド/);
+  assert.match(told[0].body, /あさって 11\/18\(水\)まで: 報告書/);
   assert.ok(!told[0].body.includes('申込み'), 'a task done is not told');
 
   // The same stage again: nothing, also after a restart (the file).
@@ -92,7 +92,7 @@ test('deadline watch: one note for what is new, each stage once, nothing for wha
   assert.equal(told.length, 3, 'only スライド, due tonight');
   assert.deepEqual(told[2].data.deadline.map((x) => [x.task, x.stage]), [[slides.id, 'today']]);
   assert.equal(told[2].data.urgent, true);
-  assert.match(told[2].body, /今夜 24:00が締切: スライド/);
+  assert.match(told[2].body, /今夜 24:00まで: スライド/);
 
   // A due moved later is told again at its stages.
   ledger.update(slides.id, { due: '2026-11-20' }, W);
@@ -108,7 +108,7 @@ test('deadline watch: one note for what is new, each stage once, nothing for wha
 
 test('deadlineNote: a provisional due is marked', () => {
   const body = deadlineNote([{ task: { title: '準備', due: '2026-11-18', due_provisional: true }, stage: 'd1' }]);
-  assert.match(body, /あした 11\/18\(水\)が締切\(仮\): 準備/);
+  assert.match(body, /あした 11\/18\(水\)まで\(仮\): 準備/);
 });
 
 function notifyWorld(t, { night = NIGHT } = {}) {
@@ -155,7 +155,7 @@ test('notifier: deadline notes go with a ping; in the night only the urgent one,
 test('notifier: the note of tasks closed without asking goes, without a ping; a reply on a broken plan goes with one', async (t) => {
   const w = notifyWorld(t);
   await w.notifier.tick();
-  const body = closedNote('nightly', [
+  const body = closedNote([
     { id: 't1', title: '発表の申込み', state: 'done', result: '申し込んだ。秘書が閉じた。根拠: PR がマージされた' },
     { id: 't2', title: '古い調べもの', state: 'discarded', reason: 'もう要らない' },
   ]);
@@ -165,10 +165,10 @@ test('notifier: the note of tasks closed without asking goes, without a ping; a 
   assert.equal(await w.notifier.tick(), 2);
   assert.equal(w.posts[0].mention, false);
   assert.equal(w.posts[0].text, [
-    '毎晩の見張りで、終わっていたタスクを2件閉じました。',
+    '秘書がタスクを2件閉じました。',
     '- 発表の申込み: 申し込んだ。秘書が閉じた。根拠: PR がマージされた',
     '- 古い調べもの(やめた): もう要らない',
-    '違っていたら「〇〇を戻して」と言ってください。',
+    '戻すときは「〇〇を戻して」と送ってください。',
   ].join('\n'));
   assert.deepEqual([w.posts[1].text, w.posts[1].mention], ['面談が作業の時間に重なりました。', true]);
 });
@@ -210,7 +210,7 @@ test('withdraw in Discord: the messages of the question lose their buttons and s
   w.ledger.withdrawAsk(two.id, {}, S);
   await w.notifier.tick();
   assert.deepEqual(w.edits.map((e) => [e.id, e.components]), [['d1', []], ['d2', []]]);
-  assert.match(w.edits[0].content, /^【取り下げ済み】答えが出たため、この質問は取り下げました。\n~~秘書から質問が2つあります。/);
+  assert.match(w.edits[0].content, /^【取り下げ済み】答えが出たため\n~~質問が2つあります。/);
   assert.match(w.edits[1].content, /~~質問2【順番】先にしますか？~~$/);
   await w.notifier.tick();
   assert.equal(w.edits.length, 2, 'rewritten once');
@@ -249,7 +249,7 @@ test('closedTasksSince: what the secretary closed after the mark and is still cl
   ledger.setState(reopened.id, 'done', { result: 'y' }, S);
   ledger.reopen(reopened.id, W);
   assert.deepEqual(ledger.closedTasksSince(mark, 'secretary').map((x) => [x.title, x.state]), [['A', 'done'], ['B', 'discarded']]);
-  assert.match(closedNote('weekly', ledger.closedTasksSince(mark, 'secretary')), /^週の完了確認で、終わっていたタスクを2件閉じました。/);
+  assert.match(closedNote(ledger.closedTasksSince(mark, 'secretary')), /^秘書がタスクを2件閉じました。/);
 });
 
 // --- schema --------------------------------------------------------------------------------

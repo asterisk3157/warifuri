@@ -496,7 +496,7 @@ test('chat: the tasks the secretary closes in a call at a set time are told in o
   const notes = () => w.ledger.listMessages(w.thread().id).filter((m) => m.data?.auto_closed);
   assert.equal(notes().length, 1);
   assert.deepEqual(notes()[0].data.auto_closed, { job: 'weekly', tasks: [a.id, b.id] });
-  assert.match(notes()[0].body, /^週の完了確認で、終わっていたタスクを2件閉じました。\n- 申込み: .*\n- 下調べ: .*\n違っていたら「〇〇を戻して」と言ってください。$/);
+  assert.match(notes()[0].body, /^秘書がタスクを2件閉じました。\n- 申込み: .*\n- 下調べ: .*\n戻すときは「〇〇を戻して」と送ってください。$/);
   w.chat.send('片づけは終わった', WEB);
   await w.chat.idle();
   assert.equal(notes().length, 1, 'what the person asked for is said in the reply');

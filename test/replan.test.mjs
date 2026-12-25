@@ -124,7 +124,7 @@ test('the call: the trigger names the tasks, the prompt lists them with replan.m
   assert.match(prompt, /t1 発表の準備: 締切が変わった\(締切 2026-11-18\)/);
   assert.match(prompt, /# 計画の組み直し/);
   const notice = noticeOf({ role: 'secretary', kind: 'text', body: '直近の状況を見て、こう組み直しました。どうですか', data: { scheduled: 'replan' } }, null);
-  assert.match(notice.text, /^計画を組み直しました。\n直近の状況を見て/);
+  assert.match(notice.text, /^直近の状況を見て、こう組み直しました。どうですか$/);
   L.close();
 });
 
