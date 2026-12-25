@@ -126,6 +126,31 @@ test('rule 1: a human-time goal with no due date can be given up, but not finish
   }
 });
 
+test('rule 1: a human-time goal with neither an outcome nor a due date can be given up', (t) => {
+  const { L } = fresh(t);
+  const id = 'g_20261001090000_bare01';
+  L.replaceFromSnapshot(
+    {
+      format: 'warifuri-snapshot', version: 1, source: 'test', taken_at: '2026-10-24T08:00:00+09:00',
+      places: [], tasks: [], blocks: [],
+      goals: [{ id, title: 'Tidy the shelf', mode: 'human', state: 'ready' }],
+    },
+    ACTOR,
+  );
+  assert.equal(L.get(id).review.length, 2);
+  // Neither can be filled in by an agent: the outcome is refused while the date is missing.
+  refuses(() => L.update(id, { outcome: 'The shelf is tidy' }, AGENT), '期日が要ります(原則2)');
+  refuses(() => L.setState(id, 'done', { result: 'Tidied' }, AGENT), '期日が要ります(原則2)', 'あるべき姿(outcome)');
+  // Giving up needs only the reason.
+  refuses(() => L.setState(id, 'discarded', {}, AGENT), '理由(reason)');
+  const dropped = L.setState(id, 'discarded', { reason: 'No tasks, stale for 45 days' }, AGENT);
+  assert.equal(dropped.state, 'discarded');
+  assert.equal(dropped.outcome, null);
+  assert.equal(dropped.review, null);
+  // Bringing it back needs both again.
+  refuses(() => L.reopen(id, ACTOR), '期日が要ります(原則2)', 'あるべき姿(outcome)');
+});
+
 test('rule 2: a human-time task needs done_when; an ai_worker task does not', (t) => {
   const { L, count } = fresh(t);
   refuses(() => L.createTask({ title: 'Meet advisor', mode: 'human' }, ACTOR), '完了の条件(done_when)が要ります(原則5)');
