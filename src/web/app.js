@@ -94,14 +94,18 @@ function renderNav() {
     return;
   }
   nav.className = '';
+  const away = Boolean(state.about?.secretary_outside);
   // An item that is not shown is null: left out, so that it is not written as text.
   nav.replaceChildren(...[
     h('div', { class: 'wf-nav-gap' }),
     navItem('calendar', 'カレンダー', 'calendar'),
     navItem('tasks', 'タスク', 'tasks'),
-    navItem('checks', '確認', 'checks', NAME === 'checks' ? 0 : state.about?.checks_open ?? 0, '確認待ち'),
+    // While an AI outside is the secretary, the person talks to it there and answers 確認待ち there:
+    // 確認 shows only while something can be decided on this screen alone, and 秘書 not at all.
+    away && !state.about.gates_open && NAME !== 'checks' ? null
+      : navItem('checks', '確認', 'checks', NAME === 'checks' ? 0 : (away ? state.about.gates_open : state.about?.checks_open) ?? 0, '確認待ち'),
     navItem('server', 'サーバー', 'server'),
-    navItem('secretary', '秘書', 'secretary', NAME === 'secretary' ? 0 : state.about?.secretary_unread ?? 0),
+    away ? null : navItem('secretary', '秘書', 'secretary', NAME === 'secretary' ? 0 : state.about?.secretary_unread ?? 0),
     navItem('knowledge', 'ナレッジ', 'knowledge'),
     // Only when cameras are set.
     state.about?.cameras || NAME === 'camera' ? navItem('camera', 'カメラ', 'camera') : null,
