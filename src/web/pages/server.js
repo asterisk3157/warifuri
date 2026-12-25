@@ -1,9 +1,11 @@
 // サーバー: the home lab as a task manager shows it (パフォーマンス: each machine's CPU per
 // thread, memory, disks, GPU and the power of the lab over the last minute; 一覧: the VMs and
-// containers), when a monitoring URL is set; and warifuri itself (the server, its machine,
+// containers), when a monitoring URL is set; the map of the home network (構成図,
+// server-network.js); and warifuri itself (the server, its machine,
 // how the secretary's runs last went, and the devices that use it with the tasks they hold).
 
 import { h, s, skel, ago, profileChip, dayStart, hhmm, md } from '../ui.js';
+import { networkTab, networkBusy } from './server-network.js';
 
 // The machines whose guests are folded away in 一覧, kept in this browser.
 const CLOSED_KEY = 'wf.server.closed';
@@ -25,14 +27,14 @@ function toggleClosed(host) {
   }
 }
 
-// The numbers move every few seconds under パフォーマンス and 一覧; warifuri's own tab is read as
-// slowly as the other screens.
+// The numbers move every few seconds under パフォーマンス and 一覧; 構成図 and warifuri's own tab
+// are read as slowly as the other screens.
 const LIVE_MS = 3000;
-const refreshMs = () => (view.tab === 'warifuri' || view.tab === null ? undefined : LIVE_MS);
+const refreshMs = () => (view.tab === 'perf' || view.tab === 'list' ? LIVE_MS : undefined);
 
 async function load(api) {
-  const [server, monitor] = await Promise.all([api('/server'), api('/server/monitor').catch(() => null)]);
-  return { server, monitor };
+  const [server, monitor, network] = await Promise.all([api('/server'), api('/server/monitor').catch(() => null), api('/server/network')]);
+  return { server, monitor, network };
 }
 
 // ---- small pieces ----
@@ -336,16 +338,17 @@ function devices(data, ctx) {
 
 // ---- the page ----
 
-const TABS = [['perf', 'パフォーマンス'], ['list', '一覧'], ['warifuri', 'warifuri']];
+const TABS = [['perf', 'パフォーマンス'], ['list', '一覧'], ['network', '構成図'], ['warifuri', 'warifuri']];
+const NEEDS_LAB = ['perf', 'list'];
 
 function render(data, ctx) {
-  const { server, monitor } = data;
+  const { server, monitor, network } = data;
   const lab = monitor?.configured ? monitor : null;
   // Without a monitoring server there is nothing to show under パフォーマンス and 一覧, so those
   // stay in view but cannot be opened, and the page opens on warifuri.
-  if (!view.tab || (!lab && view.tab !== 'warifuri')) view.tab = lab ? 'perf' : 'warifuri';
+  if (!view.tab || (!lab && NEEDS_LAB.includes(view.tab))) view.tab = lab ? 'perf' : 'warifuri';
   const tabs = h('div', { class: 'wf-seg', role: 'group', 'aria-label': '表示' }, ...TABS.map(([key, label]) => {
-    const off = !lab && key !== 'warifuri';
+    const off = !lab && NEEDS_LAB.includes(key);
     return h('button', {
       type: 'button', 'aria-pressed': String(view.tab === key), disabled: off, title: off ? '監視サーバーが登録されていません' : null,
       data: { key: `tab-${key}` }, onclick: () => { view.tab = key; ctx.rerender(); }, text: label,
@@ -355,6 +358,8 @@ function render(data, ctx) {
   if (view.tab === 'warifuri') {
     body = [serverCard(server, ctx), jobsCard(server.jobs, ctx), devices(server, ctx),
       lab ? null : h('p', { class: 'wf-muted wf-tm-hint', text: '監視サーバーが登録されていないため、パフォーマンスと一覧は使えません' })];
+  } else if (view.tab === 'network') {
+    body = [networkTab(network, lab?.detail ?? null, ctx)];
   } else if (lab.detail?.error) {
     body = [h('section', { class: 'wf-surface wf-table' },
       h('div', { class: 'wf-empty' }, h('b', { class: 'wf-bad', text: lab.detail.error }), h('br'),
@@ -373,4 +378,7 @@ function skeleton(ctx) {
       h('div', { class: 'wf-tm-main' }, skel('120px', '22px'), skel('100%', '200px', { borderRadius: '8px' }))));
 }
 
-export default { load, render, skeleton, refreshMs };
+// While 構成図 is being edited, the reading does not redraw the form.
+const busy = () => view.tab === 'network' && networkBusy();
+
+export default { load, render, skeleton, refreshMs, busy };

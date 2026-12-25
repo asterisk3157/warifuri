@@ -126,7 +126,7 @@ test('agent scope: the tools it has, and those of the whole ledger it has not', 
   const { connect } = await start(t);
   const names = (await (await connect('dev')).client.listTools()).tools.map((x) => x.name);
   for (const x of ['place', 'places', 'start', 'release', 'close', 'update', 'defer', 'wait', 'create_task', 'prep', 'note']) assert.ok(names.includes(x), x);
-  for (const x of ['settings', 'profile', 'rename_profile', 'delete_profile', 'merge_people', 'forget_person', 'person', 'autonomy_set', 'reports', 'activity', 'stale', 'timetable', 'book', 'unbook', 'github', 'habit', 'decide_check', 'create_goal']) {
+  for (const x of ['settings', 'network', 'profile', 'rename_profile', 'delete_profile', 'merge_people', 'forget_person', 'person', 'autonomy_set', 'reports', 'activity', 'stale', 'timetable', 'book', 'unbook', 'github', 'habit', 'decide_check', 'create_goal']) {
     assert.ok(!names.includes(x), x);
   }
 });
