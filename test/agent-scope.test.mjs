@@ -229,7 +229,7 @@ test('agent scope: no title of a hidden profile comes out of any tool', async (t
   ledger.start(ids.ownTask, { device: 'laptop', placeId: ids.office }, ACTOR);
   const { call } = await connect('dev');
   const calls = [
-    ['board'], ['board', { include_closed: true }], ['places'], ['search', { text: 'HUSH' }], ['search', { text: '道具', limit: 3 }],
+    ['board'], ['board', { include_closed: true }], ['places'], ['search', { text: 'HUSH' }], ['search', { text: 'HUSH', in: 'knowledge', all_profiles: true }], ['search', { text: '道具', limit: 3 }],
     ['get', { id: ids.own }], ['get', { id: ids.ownTask }], ['flow', { goal_id: ids.own }], ['schedule', DAY], ['free_time', { from: '2026-11-16', to: '2026-11-18' }],
     ['people', { profile: '個人開発' }], ['context', { profile: '個人開発' }], ['prep_candidates', { limit: 100 }], ['workable'],
     ['checks'], ['checks', { state: 'decided' }], ['for_me'], ['for_me', { since: '2026-11-01T00:00:00Z' }],
@@ -248,7 +248,7 @@ test('agent scope: no title of a hidden profile comes out of any tool', async (t
   for (const [tool, args] of [
     ...['work', 'workTask', 'looseWork', 'noProfile', 'office'].map((k) => ['get', { id: ids[k] }]),
     ['flow', { goal_id: ids.work }], ['board', { profile: '仕事' }], ['places', { profile: '仕事' }],
-    ['people', { profile: '仕事' }], ['people', { place: ids.office }], ['people'], ['context', { profile: '仕事' }], ['context', { place: ids.office }], ['prep_candidates', { profile: '仕事' }],
+    ['people', { profile: '仕事' }], ['people', { place: ids.office }], ['people'], ['context', { profile: '仕事' }], ['context', { place: ids.office }], ['search', { text: 'x', in: 'knowledge', profile: '仕事' }], ['search', { text: 'x', in: 'knowledge', place: ids.office }], ['search', { text: 'x', in: 'knowledge' }], ['prep_candidates', { profile: '仕事' }],
   ]) {
     const out = await call(tool, args);
     assert.equal(out.ok, false, `${tool} ${JSON.stringify(args)}`);

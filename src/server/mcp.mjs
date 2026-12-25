@@ -31,7 +31,7 @@ import { noticeOf } from '../notify/notifier.mjs';
 import { createOAuth } from './oauth.mjs';
 import { scopedRegistrar, prepAllowed } from './scope.mjs';
 import { agentRegistrar, agentHeld, agentUnseen, AGENT_API } from './agent-scope.mjs';
-import { isAgentScope, isGuestScope, seesProfile, writesProfile } from '../ledger/scope.mjs';
+import { hides, isAgentScope, isGuestScope, seesProfile, writesProfile } from '../ledger/scope.mjs';
 import { rateLimit } from './limit.mjs';
 import { createWeb } from './web.mjs';
 import { githubWebhook } from './github.mjs';
@@ -46,6 +46,7 @@ import {
   profileContents, renameProfileFolder, retireProfileFolder,
 } from '../knowledge/profiles.mjs';
 import { briefFor, newsFor } from '../knowledge/brief.mjs';
+import { searchKnowledge } from '../knowledge/search.mjs';
 import { listEntries, sortInbox, splitKnowledge, markStale, SPLIT_LINES } from '../knowledge/tidy.mjs';
 import { profileColors } from './web.mjs';
 import { PLANNER } from '../secretary/outside.mjs';
@@ -435,14 +436,35 @@ function buildServer(ledger, device, knowledge, thread = null, secretaryDevice =
   tools.registerTool(
     'search',
     {
-      description: 'Find goals and tasks whose title contains the text, closed ones too. Use it before creating one, to avoid duplicates.',
-      inputSchema: { text: z.string(), limit: z.number().int().min(1).max(100).optional() },
+      description:
+        'Find goals and tasks whose title contains the text, closed ones too. Use it before creating one, to avoid duplicates. ' +
+        "With in: \"knowledge\", find entries of a profile's knowledge instead (knowledge.md, knowledge/, procedures/ and the " +
+        'inbox; people are in people): those that hold every word of text, split at spaces. place (the place id or the ' +
+        'directory you work in) or profile says whose; all_profiles: true searches every profile. Returns { results: ' +
+        '[{ profile, file, heading, date, mark, stale, text }], more }. mark 未確認 is a guess, not a fact; stale is no longer true.',
+      inputSchema: {
+        text: z.string(),
+        limit: z.number().int().min(1).max(100).optional(),
+        in: z.enum(['knowledge']).optional(),
+        place: z.string().min(1).optional(),
+        profile: z.string().min(1).optional(),
+        all_profiles: z.boolean().optional(),
+      },
       annotations: readOnly,
     },
-    async ({ text, limit }) => {
+    guarded(async ({ text, limit, in: where, place, profile, all_profiles: every }) => {
+      if (where === 'knowledge') {
+        const home = knowledgeHome(knowledge);
+        if (every && (place !== undefined || profile !== undefined)) return toolError('all_profiles と、place や profile は、どちらか一方だけを渡します');
+        const names = every
+          ? profileFolders(home).filter((p) => !device.scope || !hides(device.scope, p, 'knowledge'))
+          : [profileFor(ledger, device.name, { place, profile }, 'search')];
+        return result(searchKnowledge(home, names, text, { limit: limit ?? 20 }));
+      }
+      if (place !== undefined || profile !== undefined || every !== undefined) return toolError('place、profile、all_profiles は、in: "knowledge" と一緒に渡します');
       const keep = isAgentScope(device.scope) ? (r) => seesProfile(device.scope, ledger.get(r.id)?.profile ?? null) : null;
       return result(ledger.search(text, { limit: limit ?? 20, keep }));
-    },
+    }),
   );
 
   tools.registerTool(
