@@ -2,6 +2,7 @@
 // Web screens write.
 
 import { h, icon, skel, soonBadge, githubIcon, profileChip, ago, ymd } from '../ui.js';
+import { placesByProfile, shortPath } from '../places.js';
 
 const SECTIONS = {
   profile: 'プロフィール',
@@ -19,7 +20,9 @@ const sectionOf = () => {
   const k = location.hash.slice(1);
   return k in SECTIONS ? k : 'profile';
 };
-const view = { sec: sectionOf(), editing: false, draft: null, problems: [], saving: false };
+const view = { sec: sectionOf(), editing: false, draft: null, problems: [], saving: false, open: new Set() };
+// A <details> that stays open when the 30-second reading draws the screen again.
+const folded = (key, cls, ...children) => h('details', { class: cls, open: view.open.has(key), ontoggle: (e) => { if (e.currentTarget.open) view.open.add(key); else view.open.delete(key); } }, ...children);
 let last = null;
 let ctxRef = null;
 
@@ -299,30 +302,29 @@ function table(title, count, kind, heads, rows, empty) {
     rows.length ? null : h('div', { class: 'wf-empty', text: empty }));
 }
 
-// A place with no work for this many days is put away under 使っていない.
+// A place with no work for this many days is put away until it is asked for.
 const IDLE_DAYS = 30;
 
 function placesSection(st, ctx) {
   const idleBefore = ctx.now.getTime() - IDLE_DAYS * 86_400_000;
-  const sorted = [...st.places].sort((a, b) => ((a.last_active_at ?? '') < (b.last_active_at ?? '') ? 1 : -1));
-  const idle = sorted.filter((p) => !p.last_active_at || Date.parse(p.last_active_at) < idleBefore);
-  const shown = view.idle ? sorted : sorted.filter((p) => !idle.includes(p));
-  const rows = shown.map((p) => h('div', { class: ['wf-row wf-row-places', idle.includes(p) && 'wf-idle'] },
-    h('span', { class: 'wf-ellipsis', style: { fontWeight: '600' }, text: p.name }),
-    h('span', {}, p.profile ? profileChip(p.profile, st.profiles, 15) : h('span', { class: 'wf-muted', text: 'なし' })),
-    h('span', { class: 'wf-muted', text: p.last_active_at ? ago(p.last_active_at, ctx.now) : '—' }),
-    h('span', { class: 'wf-cell', style: { gap: '2px' } }, ...p.paths.map((x) => h('span', { style: { display: 'flex', gap: '8px', minWidth: '0' } },
-      h('span', { class: 'wf-muted wf-ellipsis', style: { flex: 'none', width: '64px' }, text: x.device }), h('span', { class: 'wf-mono wf-ellipsis', text: x.path }))))));
-  const toggle = idle.length
-    ? h('button', {
-      type: 'button', class: 'wf-btn wf-idle-toggle', data: { key: 'idle' },
-      onclick: () => { view.idle = !view.idle; ctx.refresh(); },
-      text: view.idle ? '最近使っていない作業フォルダを隠す' : `最近使っていない作業フォルダを表示 · ${idle.length}件`,
-    })
-    : null;
+  const idle = (p) => !p.last_active_at || Date.parse(p.last_active_at) < idleBefore;
+  const hidden = st.places.filter(idle).length;
+  const groups = placesByProfile(view.idle ? st.places : st.places.filter((p) => !idle(p)));
+  const paths = (p) => p.paths.map((x) => h('span', { class: 'wf-place-path', title: x.path }, h('span', { class: 'wf-muted', text: x.device }), h('span', { class: 'wf-mono', text: shortPath(x.path) })));
+  const line = (p) => h('span', { class: 'wf-place-line' }, h('b', { text: p.name }), h('span', { class: 'wf-muted', text: p.last_active_at ? ago(p.last_active_at, ctx.now) : '—' }));
+  const card = (p) => h('div', { class: ['wf-place', idle(p) && 'wf-idle'] }, line(p), ...paths(p),
+    p.inner.length ? folded(p.id, 'wf-place-inner', h('summary', { text: `この中の作業フォルダ ${p.inner.length}件` }), ...p.inner.map((q) => h('div', { class: 'wf-place' }, line(q), ...paths(q)))) : null);
+  const count = (g) => g.places.reduce((n, p) => n + 1 + p.inner.length, 0);
   return [
-    table('作業フォルダ', `${shown.length}件`, 'places', ['名前', 'プロフィール', '最終アクティブ', 'パス'], rows, 'まだ作業フォルダがありません。エージェントが place で登録すると、ここに出ます'),
-    toggle,
+    st.places.length ? null : table('作業フォルダ', '0件', 'places', [], [], 'まだ作業フォルダがありません。エージェントに「このフォルダを作業フォルダに登録して」と頼むと、ここに出ます'),
+    ...groups.map((g) => h('section', { class: 'wf-surface wf-table' },
+      h('div', { class: 'wf-table-head' }, h('h2', {}, profileChip(g.profile, st.profiles, 16)), h('span', { class: 'wf-muted', text: `${count(g)}件` })),
+      ...g.places.map(card))),
+    hidden ? h('button', {
+      type: 'button', class: 'wf-btn wf-idle-toggle', data: { key: 'idle' },
+      onclick: () => { view.idle = !view.idle; ctx.rerender(); },
+      text: view.idle ? `${IDLE_DAYS}日以上使っていない作業フォルダを隠す` : `${IDLE_DAYS}日以上使っていない作業フォルダを表示 · ${hidden}件`,
+    }) : null,
   ];
 }
 
