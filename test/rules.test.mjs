@@ -90,10 +90,11 @@ test('原則2: a goal being given up needs no due date, a finished one still doe
   assert.deepEqual(checkGoalTakesHumanTask(task({ mode: 'human' }), goal(giveUp)), []);
   // A provisional date is no problem either, once the goal is given up.
   assert.deepEqual(checkGoal(goal({ mode: 'human', ...giveUp, due: '2026-12-01', due_provisional: 1 })), []);
-  // Giving up does not excuse the outcome (原則1).
-  const noOutcome = checkGoal(goal({ mode: 'human', ...giveUp, outcome: '' }));
-  assert.equal(noOutcome.length, 1);
-  assert.ok(noOutcome[0].includes('原則1'));
+  // Nor is a missing outcome (原則1): a goal with neither could not be given up otherwise.
+  assert.deepEqual(checkGoal(goal({ mode: 'human', ...giveUp, outcome: '' })), []);
+  assert.deepEqual(checkGoal(goal({ ...giveUp, outcome: '' }), { hasHumanTimeTask: true }), []);
+  // done still needs both.
+  assert.equal(checkGoal(goal({ mode: 'human', state: 'done', result: 'Shipped', outcome: '' })).length, 2);
 });
 
 test('task fields: body length in characters, load enum, delegated flag', () => {
