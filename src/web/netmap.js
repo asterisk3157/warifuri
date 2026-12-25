@@ -156,6 +156,27 @@ export function layoutNetwork({ nodes, links }, sizes = SIZES) {
   return { boxes, lines, width: inner + EDGE * 2, height };
 }
 
+// The same map for a phone, from the top down without lines: { network, hosts, others }, each a
+// list of { id, up: [{ id, kind, label }], items: [id] }. network: the internet and what joins the
+// machines; hosts: the machines with something inside, and the servers; others: the rest. Each list
+// is in the order of the rows above, and up is what the box is connected to on the way to the
+// internet (a tunnel goes over the other lines, so it is left out).
+const JOINS = ['internet', 'router', 'switch', 'wifi'];
+export function stackNetwork(map) {
+  const y = new Map(layoutNetwork(map).boxes.map((b) => [b.id, b.y]));
+  const boxOf = new Map(map.nodes.map((n) => [n.id, n.on ?? n.id]));
+  const out = { network: [], hosts: [], others: [] };
+  for (const n of map.nodes.filter((x) => !x.on).sort((a, b) => y.get(a.id) - y.get(b.id))) {
+    const items = map.nodes.filter((x) => x.on === n.id).map((x) => x.id);
+    const up = map.links
+      .filter((l) => l.kind !== 'tunnel' && (boxOf.get(l.from) === n.id || boxOf.get(l.to) === n.id))
+      .map((l) => ({ id: boxOf.get(l.from) === n.id ? l.to : l.from, kind: l.kind ?? 'wired', label: l.label ?? null }))
+      .filter((l) => y.get(boxOf.get(l.id)) < y.get(n.id));
+    out[items.length || n.kind === 'server' ? 'hosts' : JOINS.includes(n.kind) ? 'network' : 'others'].push({ id: n.id, up, items });
+  }
+  return out;
+}
+
 // Whether each node runs, by its monitor name: { id: 'up' | 'down' | 'off' | 'unknown' }, only for the
 // nodes that have one. down: it is stopped but should always run (off: it need not). detail: what the monitoring told (src/monitor/detail.mjs), or null. A guest
 // is looked for by its name or number, on the machine its box is when that machine has a monitor

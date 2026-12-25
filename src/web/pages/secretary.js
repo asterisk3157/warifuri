@@ -583,14 +583,19 @@ function scroller(where, key, children, newest) {
       view.atBottom[where] = x.scrollHeight - x.scrollTop - x.clientHeight < 60;
     },
   }, ...children);
+  // A picture takes its height only once it is read.
+  el.addEventListener('load', () => { if (view.atBottom[where]) el.scrollTop = el.scrollHeight; }, true);
   const moved = newest !== view.lastId[where];
   view.lastId[where] = newest;
   if (view.pin[where] || (moved && view.atBottom[where]) || ctxRef?.first) {
+    // Kept until it is done: the screen may be drawn again before the next frame.
+    view.pin[where] = true;
     requestAnimationFrame(() => {
+      if (!el.isConnected) return;
       el.scrollTop = el.scrollHeight;
       view.atBottom[where] = true;
+      if (!view.busy) view.pin[where] = false;
     });
-    if (!view.busy) view.pin[where] = false;
   }
   return el;
 }

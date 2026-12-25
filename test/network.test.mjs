@@ -8,7 +8,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { openLedger, LedgerError } from '../src/ledger/ledger.mjs';
 import { readNetwork, writeNetwork, checkNetwork } from '../src/ledger/network.mjs';
-import { layoutNetwork, networkStates } from '../src/web/netmap.js';
+import { layoutNetwork, networkStates, stackNetwork } from '../src/web/netmap.js';
 import { createServer } from '../src/server/mcp.mjs';
 
 const AGENT = { actor: 'device-key', device: 'laptop' };
@@ -137,6 +137,31 @@ test('layout: no line goes through a box, also when it passes rows, stays in one
   assert.ok(layoutNetwork(map).boxes.some((b) => b.id === 'f'));
   assert.equal(layoutNetwork({ nodes: map.nodes.slice(1), links: [] }).boxes.length, 6);
   assert.deepEqual(layoutNetwork({ nodes: [], links: [] }).boxes, []);
+});
+
+test('on a phone: the network, the hosts with their guests, and the rest, each with the way to the internet', () => {
+  const out = stackNetwork({
+    nodes: [
+      { id: 'pc', name: 'pc', kind: 'pc' }, { id: 'nas', name: 'nas', kind: 'server' }, { id: 'photos', name: 'photos', kind: 'vm', on: 'nas' },
+      { id: 'box', name: 'box', kind: 'container', on: 'nas' }, { id: 'air', name: 'air', kind: 'wifi' }, { id: 'router', name: 'router', kind: 'router' },
+      { id: 'vpn', name: 'vpn', kind: 'service' }, { id: 'net', name: 'net', kind: 'internet' }, { id: 'desk', name: 'desk', kind: 'pc' }, { id: 'linux', name: 'linux', kind: 'vm', on: 'desk' },
+      { id: 'alone', name: 'alone', kind: 'device' },
+    ],
+    links: [
+      { from: 'net', to: 'router', label: '1 Gbps' }, { from: 'router', to: 'nas' }, { from: 'router', to: 'air' }, { from: 'air', to: 'pc', kind: 'wireless' },
+      { from: 'box', to: 'vpn', kind: 'tunnel' }, { from: 'router', to: 'desk' },
+    ],
+  });
+  const ids = (list) => list.map((b) => b.id);
+  assert.deepEqual(ids(out.network), ['net', 'router', 'air']);
+  // A PC with a VM in it is a host too.
+  assert.deepEqual(out.hosts.map((b) => [b.id, b.items]), [['nas', ['photos', 'box']], ['desk', ['linux']]]);
+  assert.deepEqual(ids(out.others).sort(), ['alone', 'pc', 'vpn']);
+  const up = (id) => [...out.network, ...out.hosts, ...out.others].find((b) => b.id === id).up;
+  assert.deepEqual(up('net'), []);
+  assert.deepEqual(up('router'), [{ id: 'net', kind: 'wired', label: '1 Gbps' }]);
+  assert.deepEqual(up('pc'), [{ id: 'air', kind: 'wireless', label: null }]);
+  assert.deepEqual([up('nas').map((l) => l.id), up('vpn'), up('alone')], [['router'], [], []]);
 });
 
 test('the marks: a guest by name or number on its machine, a machine that is listed, unknown otherwise', () => {

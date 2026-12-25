@@ -1,9 +1,10 @@
 // 構成図, a tab of サーバー: the map of the home network as boxes and lines (netmap.js), the details
-// of the box picked, and a form that replaces the map as JSON. The map is the person's data, read
+// of the box picked, and a form that replaces the map as JSON. A phone gets the boxes one under
+// another instead, with the details in place. The map is the person's data, read
 // from the ledger; agents change it with the network tool.
 
-import { h, s, hhmm, md } from '../ui.js';
-import { layoutNetwork, networkStates } from '../netmap.js';
+import { h, s, hhmm, md, phone } from '../ui.js';
+import { layoutNetwork, networkStates, stackNetwork } from '../netmap.js';
 
 const KINDS = {
   internet: 'インターネット', router: 'ルーター', switch: 'スイッチ', wifi: 'Wi-Fi', server: 'サーバー', vm: 'VM', container: 'コンテナ',
@@ -109,21 +110,49 @@ function drawing(map, states, ctx) {
   return box;
 }
 
-function details(map, states) {
-  const n = map.nodes.find((x) => x.id === view.sel);
-  if (!n) return h('aside', { class: 'wf-net-side' }, h('p', { class: 'wf-muted', text: '機器を選ぶと、詳細が表示されます' }));
+// The facts of a node and what it is connected to.
+function about(n, map, states) {
   const name = (id) => map.nodes.find((x) => x.id === id)?.name ?? id;
   const facts = [
     ['種類', KINDS[n.kind]], n.on ? ['動いている機械', name(n.on)] : null, n.address ? ['アドレス', n.address] : null,
     states[n.id] ? ['状態', STATES[states[n.id]]] : null, n.note ? ['メモ', n.note] : null,
   ].filter(Boolean);
   const lines = map.links.filter((l) => l.from === n.id || l.to === n.id);
-  return h('aside', { class: 'wf-net-side', 'aria-live': 'polite' },
-    h('h2', { text: n.name }),
+  return [
     h('dl', { class: 'wf-net-facts' }, ...facts.flatMap(([k, v]) => [h('dt', { text: k }), h('dd', { text: v })])),
     lines.length ? h('h3', { text: '接続先' }) : null,
     lines.length ? h('ul', { class: 'wf-net-links' }, ...lines.map((l) => h('li', {},
-      h('b', { text: name(l.from === n.id ? l.to : l.from) }), h('span', { class: 'wf-muted', text: [LINKS[l.kind], l.label].filter(Boolean).join(' · ') })))) : null);
+      h('b', { text: name(l.from === n.id ? l.to : l.from) }), h('span', { class: 'wf-muted', text: [LINKS[l.kind], l.label].filter(Boolean).join(' · ') })))) : null,
+  ];
+}
+
+function details(map, states) {
+  const n = map.nodes.find((x) => x.id === view.sel);
+  if (!n) return h('aside', { class: 'wf-net-side' }, h('p', { class: 'wf-muted', text: '機器を選ぶと、詳細が表示されます' }));
+  return h('aside', { class: 'wf-net-side', 'aria-live': 'polite' }, h('h2', { text: n.name }), ...about(n, map, states));
+}
+
+// The map on a phone: the network, the hosts with what runs on each, and the rest.
+const GROUPS = [['network', 'ネットワーク'], ['hosts', 'ホスト'], ['others', 'そのほかの機器']];
+function stacked(map, states, ctx) {
+  const by = new Map(map.nodes.map((n) => [n.id, n]));
+  const out = stackNetwork(map);
+  const upText = (up) => up.map((l) => `${by.get(l.id).name}に${l.kind === 'wireless' ? '無線で' : ''}接続${l.label ? ` · ${l.label}` : ''}`).join('、');
+  const row = (id, cls, sub) => {
+    const n = by.get(id);
+    const open = view.sel === id;
+    return [
+      h('button', { type: 'button', class: [cls, open && 'wf-net-picked'], 'aria-expanded': String(open), data: { key: `net-${id}` }, onclick: () => { view.sel = open ? null : id; ctx.rerender(); } },
+        h('span', { class: 'wf-net-name' }, dot(states[id]), h('b', { text: n.name }), KINDS[n.kind] === n.name ? null : h('span', { class: 'wf-net-kind', text: KINDS[n.kind] })),
+        sub ? h('span', { class: 'wf-net-sub', text: sub }) : null),
+      open ? h('div', { class: 'wf-net-more' }, ...about(n, map, states)) : null,
+    ];
+  };
+  return h('div', { class: 'wf-net-stack' }, ...GROUPS.filter(([key]) => out[key].length).map(([key, title]) => h('section', { class: 'wf-net-group' },
+    h('h2', { text: title }),
+    ...out[key].map((b) => h('div', { class: 'wf-net-card' },
+      ...row(b.id, 'wf-net-head', [by.get(b.id).address, upText(b.up)].filter(Boolean).join(' · ')),
+      b.items.length ? h('div', { class: 'wf-net-guests' }, ...b.items.flatMap((id) => row(id, 'wf-net-item'))) : null)))));
 }
 
 // The tab. network: { map, version, updated_at }; detail: what the monitoring told, or null.
@@ -137,6 +166,6 @@ export function networkTab(network, detail, ctx) {
   const at = network.updated_at ? new Date(network.updated_at) : null;
   return h('section', { class: 'wf-surface wf-net' },
     h('div', { class: 'wf-net-bar' }, h('span', { class: 'wf-muted', text: at ? `${md(at)} ${hhmm(at)} に変更` : '' }), edit),
-    h('div', { class: 'wf-net-body' }, drawing(network.map, states, ctx), details(network.map, states)));
+    phone() ? stacked(network.map, states, ctx) : h('div', { class: 'wf-net-body' }, drawing(network.map, states, ctx), details(network.map, states)));
 }
 
