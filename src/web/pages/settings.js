@@ -188,23 +188,38 @@ function displaySection(ctx) {
   return h('section', { class: 'wf-surface wf-theme' }, h('span', { class: 'wf-muted', text: 'テーマ' }), theme);
 }
 
-// The secretary's autonomy, to look at only. It changes when the person tells the secretary.
+// The secretary's autonomy, to look at only. It changes when the person tells the secretary. While
+// an AI outside is the secretary, it cannot widen what is left to it, so the person changes it here.
 const STAGES = [[2, '予定と受信箱'], [3, 'タスクとナレッジ']];
 
-function secretarySection(a) {
+async function setLevel(k, ctx) {
+  try {
+    await ctx.api(`/autonomy/${encodeURIComponent(k.kind)}`, { method: 'POST', body: { level: k.level === 'act_then_tell' ? 'ask' : 'act_then_tell' } });
+  } catch {
+    // The next reading shows what it is.
+  }
+  ctx.refresh();
+}
+
+function secretarySection(a, ctx) {
   const row = (k) => h('div', { class: 'wf-row wf-row-autonomy' },
     h('span', { class: 'wf-cell' }, h('b', { text: k.label })),
     h('span', { class: 'wf-cell' },
       h('span', { class: ['wf-level', k.level === 'act_then_tell' && 'wf-level-on'], text: k.level === 'act_then_tell' ? 'やってから知らせる' : '聞いてから' }),
+      a.outside
+        ? h('button', { type: 'button', class: 'wf-btn-line wf-btn-small', data: { key: `level-${k.kind}` }, 'aria-label': `${k.label}を${k.level === 'act_then_tell' ? '聞いてからにする' : '任せる'}`, onclick: () => setLevel(k, ctx), text: k.level === 'act_then_tell' ? '聞いてからにする' : '任せる' })
+        : null,
       k.by_person ? h('span', { class: 'wf-muted wf-small', text: 'ユーザーが決めました' }) : null),
     h('span', { class: 'wf-tm-num', text: k.level === 'act_then_tell' || k.by_person ? '—' : `${k.approvals_in_row} / ${a.streak}` }),
     h('span', { class: 'wf-tm-num', text: `${k.revokes}回` }));
   const intro = h('section', { class: 'wf-surface wf-autonomy-intro' },
-    h('p', { text: a.secretary
+    h('p', { text: a.outside
+      ? `秘書の役は ${a.outside} が持っています。「やってから知らせる」の動きは、聞かずに行ってから知らせます。任せ方を変えられるのは、この画面だけです。`
+      : a.secretary
       ? `秘書は、そのまま了承が${a.streak}回続いた動きを、聞かずに行ってから知らせるようになります。取り消すと、聞いてからに戻ります。外に出ることと元に戻せないことは、任せません。`
       : '秘書が止まっているため、どの動きも毎回聞いてから行います。' }),
-    h('p', { class: 'wf-muted', text: '任せ方を変えるときは、秘書に話しかけてください。' }),
-    h('a', { class: 'wf-btn-line wf-autonomy-go', href: '/secretary', text: '秘書と話す' }));
+    a.outside ? null : h('p', { class: 'wf-muted', text: '任せ方を変えるときは、秘書に話しかけてください。' }),
+    a.outside ? null : h('a', { class: 'wf-btn-line wf-autonomy-go', href: '/secretary', text: '秘書と話す' }));
   return [
     intro,
     ...STAGES.map(([stage, title]) => {
@@ -219,15 +234,17 @@ function secretarySection(a) {
 const DAY_WORDS = { daily: '毎日', weekdays: '平日' };
 const daysText = (d) => DAY_WORDS[d] ?? (Array.isArray(d) ? d.join('・') : '');
 
-function lifeSection(life, colors) {
+function lifeSection(life, colors, outside = null) {
   const unset = (section, k) => (life.defaults?.[section] ?? []).includes(k);
   const fresh = ['life', 'places', 'week', 'priorities'].every((s) => Object.keys(life[s] ?? {}).every((k) => unset(s, k))) && Object.keys(life.limits).every((k) => unset('limits', k));
   const state = life.onboarding?.state ?? null;
   const intro = h('section', { class: 'wf-surface wf-autonomy-intro' },
-    h('p', { text: fresh && state !== 'skipped'
+    h('p', { text: outside
+      ? `予定を組むときに使う設定です。変えるときは、${outside} に話しかけてください。`
+      : fresh && state !== 'skipped'
       ? 'まだ設定がありません。秘書と話すと、最初の会話で生活の決まりと場所を一緒に作ります。'
       : '秘書が予定を組むときに使う設定です。変えるときは、秘書に話しかけてください。' }),
-    h('a', { class: 'wf-btn-line wf-autonomy-go', href: '/secretary', text: '秘書と話す' }));
+    outside ? null : h('a', { class: 'wf-btn-line wf-autonomy-go', href: '/secretary', text: '秘書と話す' }));
   const L = life.limits;
   const limitRow = (label, value, keys) => h('div', { class: 'wf-row wf-row-life2' },
     h('span', { class: 'wf-muted', text: label }),
@@ -356,8 +373,8 @@ function render(data, ctx) {
   let content;
   if (view.sec === 'profile') content = profileSection(data.profile, ctx);
   else if (view.sec === 'display') content = displaySection(ctx);
-  else if (view.sec === 'secretary') content = secretarySection(st.autonomy);
-  else if (view.sec === 'life') content = lifeSection(st.life, st.profiles);
+  else if (view.sec === 'secretary') content = secretarySection(st.autonomy, ctx);
+  else if (view.sec === 'life') content = lifeSection(st.life, st.profiles, st.autonomy.outside);
   else if (view.sec === 'places') content = placesSection(st, ctx);
   else if (view.sec === 'devices') content = devicesSection(st);
   else content = appsSection(st, ctx);

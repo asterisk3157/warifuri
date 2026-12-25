@@ -92,8 +92,12 @@ function soonItem(label, iconName) {
 
 const calendarItem = () => navItem('calendar', 'カレンダー', 'calendar');
 const tasksItem = () => navItem('tasks', 'タスク', 'tasks');
-const checksItem = () => navItem('checks', '確認', 'checks', NAME === 'checks' ? 0 : state.about?.checks_open ?? 0, '確認待ち');
-const secretaryItem = () => navItem('secretary', '秘書', 'secretary', NAME === 'secretary' ? 0 : state.about?.secretary_unread ?? 0);
+// While an AI outside is the secretary, the person talks to it there and answers 確認待ち there:
+// 確認 shows only while something can be decided on this screen alone, and 秘書 not at all.
+const away = () => Boolean(state.about?.secretary_outside);
+const checksItem = () => (away() && !state.about.gates_open && NAME !== 'checks' ? null
+  : navItem('checks', '確認', 'checks', NAME === 'checks' ? 0 : (away() ? state.about.gates_open : state.about?.checks_open) ?? 0, '確認待ち'));
+const secretaryItem = () => (away() ? null : navItem('secretary', '秘書', 'secretary', NAME === 'secretary' ? 0 : state.about?.secretary_unread ?? 0));
 const settingsItem = () => h('a', { class: 'wf-nav-item wf-nav-bottom', href: '/settings' }, icon('gear'), h('span', { text: '設定' }));
 // Only when cameras are set.
 const cameraItem = () => (state.about?.cameras || NAME === 'camera' ? navItem('camera', 'カメラ', 'camera') : null);

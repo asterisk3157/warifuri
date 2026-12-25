@@ -662,7 +662,7 @@ function render(data, ctx) {
   const scroll = scroller('main', 'chat', [list], `${main.items.at(-1)?.id ?? ''}${view.live.has(main.thread) ? '+' : ''}`);
   const problems = view.problems.length ? h('ul', { class: 'wf-errors', role: 'alert' }, ...view.problems.map((x) => h('li', { text: x }))) : null;
   const bar = h('div', { class: 'wf-sec-bar' },
-    on ? null : h('p', { class: 'wf-chat-off', text: '秘書は止まっています' }),
+    on ? null : h('p', { class: 'wf-chat-off', text: main.secretary?.outside ? `秘書の役は ${main.secretary.outside} が持っています。ここには、これまでの会話が残っています` : '秘書は止まっています' }),
     thread ? null : problems,
     composerEl(boxes.main, on));
 

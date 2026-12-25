@@ -27,6 +27,7 @@
 //                                    every calendar tool of a harness on the gcp route)
 //   warifuri hook tools <tool> ...   (the secretary's: stops all but the reads of the tools given)
 //   warifuri secretary enable|disable
+//   warifuri secretary outside <device>
 //   warifuri secretary run <nightly|morning|inbox|weekly>
 //   warifuri google login            (lets warifuri read Google Calendar by itself)
 //   warifuri --version               (also -v; the version of this package)
@@ -75,7 +76,8 @@ import { parseAliases } from './monitor/detail.mjs';
 import { parseCameras } from './server/cameras.mjs';
 import { calendarSvg, svgToPng } from './calendar/image.mjs';
 import { profileColors } from './server/web.mjs';
-import { JOBS, CHAT_JOBS } from './secretary/schedule.mjs';
+import { JOBS, CHAT_JOBS, showWhen } from './secretary/schedule.mjs';
+import { createOutside } from './secretary/outside.mjs';
 import { createGoogle, googleConfig } from './calendar/google.mjs';
 import { createCalendarWatch, NOTIFY_PATH } from './calendar/watch.mjs';
 import { login as googleLogin } from './calendar/login.mjs';
@@ -109,6 +111,7 @@ const USAGE = [
   '       warifuri origin run|check|status|on|off|plist',
   '       warifuri origin bind <task id> <conversation id> [--force]',
   '       warifuri secretary enable|disable',
+  '       warifuri secretary outside <device>',
   '       warifuri secretary run <nightly|morning|inbox|weekly>',
   '       warifuri google login',
   '       warifuri --version',
@@ -165,6 +168,8 @@ const USAGE = [
   'secretary enable, on the server machine, gives the secretary (claude -p, logged in by you)',
   'its key and MCP config and turns its schedule on (WARIFURI_SECRETARY=on); serve then wakes',
   'it at the set times. disable turns it off and revokes its key. run starts one job now.',
+  'outside gives the role to an AI outside that already connects as <device> (WARIFURI_SECRETARY=',
+  'outside): serve starts no claude and does only the work that needs no AI. enable takes it back.',
   '',
   'google login, on the server machine, lets warifuri read your Google Calendar with your own',
   'OAuth client (WARIFURI_GOOGLE_CLIENT_ID and WARIFURI_GOOGLE_CLIENT_SECRET): it prints a URL',
@@ -542,7 +547,12 @@ function runServe(args) {
   }
   // The conversation on the 秘書 screen, when the secretary is on (the same check as its clock).
   const chat = createChat(ledger, cfg, { log: (line) => process.stdout.write(`warifuri: ${line}\n`) });
-  const watch = startCalendarWatch(cfg, chat, ledger);
+  // The secretary's role, when an AI outside holds it: the work that needs no AI is done here.
+  const transit = values.WARIFURI_TRANSIT === 'yahoo' ? createYahooSearch({ log: (line) => process.stdout.write(`warifuri: ${line}\n`) }) : null;
+  const role = secretary.outsideRole(cfg, ledger);
+  if (role?.problem) process.stderr.write(`warifuri: secretary off: ${role.problem}\n`);
+  const outside = role?.device ? createOutside({ ledger, device: role.device, transit, log: (line) => process.stdout.write(`warifuri: ${line}\n`) }) : null;
+  const watch = startCalendarWatch(cfg, chat, ledger, outside);
   // デスク: the secretary's errands in the work machine's browser, and its window on the Web screens.
   const desk = createDesk({ home: cfg.home, env: values, log: (line) => process.stdout.write(`warifuri: ${line}\n`) });
   let server;
@@ -551,8 +561,10 @@ function runServe(args) {
       ledger, home: cfg.home, oauth: oauth.config, trustProxy: values.WARIFURI_TRUST_PROXY,
       host: values.WARIFURI_HOST, publicUrl: values.WARIFURI_PUBLIC_URL ?? null, chat,
       // Only the secretary's device may use the secretary's tools; nobody while it is off.
-      secretaryDevice: secretary.readSecretaryKey(cfg.home) ? secretary.deviceOf(values) : null,
-      serverDevices: (values.WARIFURI_SERVER_DEVICES ?? '').split(',').map((s) => s.trim()).filter(Boolean),
+      secretaryDevice: outside ? outside.device : values.WARIFURI_SECRETARY !== 'outside' && secretary.readSecretaryKey(cfg.home) ? secretary.deviceOf(values) : null,
+      outside,
+      // The secretary that rests here while the role is outside is still the server's own.
+      serverDevices: [...(values.WARIFURI_SERVER_DEVICES ?? '').split(',').map((s) => s.trim()).filter(Boolean), ...(outside ? [secretary.deviceOf(values)] : [])],
       monitor: values.WARIFURI_MONITOR_URL ? { url: values.WARIFURI_MONITOR_URL, aliases: parseAliases(values.WARIFURI_MONITOR_ALIASES), step: Number(values.WARIFURI_MONITOR_STEP) } : null,
       githubWebhookSecret: values.WARIFURI_GITHUB_WEBHOOK_SECRET ?? null,
       calendarWatch: watch,
@@ -560,7 +572,7 @@ function runServe(args) {
       cameras: parseCameras(values.WARIFURI_CAMERAS).cameras,
       cameraAuth: values.WARIFURI_CAMERA_AUTH ?? null,
       prepDaily: Number(values.WARIFURI_PREP_DAILY),
-      transit: values.WARIFURI_TRANSIT === 'yahoo' ? createYahooSearch({ log: (line) => process.stdout.write(`warifuri: ${line}\n`) }) : null,
+      transit,
       // デスク: the secretary's errands in the work machine's browser, and its window on the Web screens.
       desk,
     });
@@ -575,7 +587,7 @@ function runServe(args) {
     ledger.close();
     process.exitCode = 1;
   });
-  const sched = startSecretary(cfg, chat, ledger);
+  const sched = outside ? startOutside(cfg, outside, ledger) : startSecretary(cfg, chat, ledger);
   server.listen(Number(values.WARIFURI_PORT), values.WARIFURI_HOST, () => {
     const addr = server.address();
     const host = addr.family === 'IPv6' ? `[${addr.address}]` : addr.address;
@@ -621,7 +633,7 @@ function runServe(args) {
 // Google OAuth client and logged in (warifuri google login): { start, stop, notify } or null.
 // What changed in the calendar is said in the secretary's conversation; a login Google no
 // longer takes is said there once.
-function startCalendarWatch(cfg, chat, ledger) {
+function startCalendarWatch(cfg, chat, ledger, outside = null) {
   const { values } = cfg;
   const google = googleConfig(values);
   const log = (line) => process.stdout.write(`warifuri: ${line}\n`);
@@ -635,21 +647,69 @@ function startCalendarWatch(cfg, chat, ledger) {
     else log('calendar: no push: WARIFURI_GOOGLE_CALENDAR_PUSH needs an https WARIFURI_PUBLIC_URL; polling only');
   }
   const pollMin = Number(values.WARIFURI_GOOGLE_CALENDAR_POLL ?? '1');
+  // warifuri's own blocks go to the calendar from here only when no secretary writes them.
+  const writes = values.WARIFURI_GOOGLE_CALENDAR_WRITE === 'on' && values.WARIFURI_SECRETARY !== 'on';
+  if (values.WARIFURI_GOOGLE_CALENDAR_WRITE === 'on' && !writes) log('calendar: WARIFURI_GOOGLE_CALENDAR_WRITE is not used while the secretary is on: the secretary writes the calendar');
   let failed = false;
   const watch = createCalendarWatch({
     ledger, google: createGoogle(google), home: cfg.home, pollMs: pollMin * 60_000, pushAddress, log,
-    onChanges: (changes) => chat.calendarChanged(changes, { wake: values.WARIFURI_GOOGLE_CALENDAR_WAKE === 'on' }),
+    write: () => writes && ledger.listAutonomy().kinds.find((k) => k.kind === 'write_calendar')?.level === 'act_then_tell',
+    onWriteProblem: () => chat.failure({ reason: 'google', text: 'Google カレンダーに書く許可がありません。サーバーで warifuri google login をやり直してください。' }),
+    onChanges: (changes) => (outside ? outside.calendarChanged(changes) : chat.calendarChanged(changes, { wake: values.WARIFURI_GOOGLE_CALENDAR_WAKE === 'on' })),
     onOk: () => {
       failed = false;
     },
     onProblem: (err) => {
-      if (failed || !chat.on || !['invalid_grant', 'invalid_client', 'unauthorized_client'].includes(err.reason)) return;
+      if (failed || !(chat.on || outside) || !['invalid_grant', 'invalid_client', 'unauthorized_client'].includes(err.reason)) return;
       failed = true;
       chat.failure({ reason: 'google', text: 'Google カレンダーを読めませんでした。サーバーで warifuri google login をやり直してください。' });
     },
   });
   log(`calendar: watching Google Calendar every ${pollMin} min${pushAddress ? ', with push' : ''}`);
   return watch;
+}
+
+// The clock of the work that needs no AI, while an AI outside is the secretary (src/secretary/
+// outside.mjs): the deadlines, the birthdays, and at WARIFURI_SECRETARY_NIGHTLY the blocks of
+// the next day. The notes go to Discord too when it is set. { stop }.
+function startOutside(cfg, outside, ledger) {
+  const { values } = cfg;
+  const log = (line) => process.stdout.write(`warifuri: ${line}\n`);
+  const schedule = secretary.scheduleFrom(values);
+  const night = schedule.night.error ? null : schedule.night;
+  const dir = secretary.paths(cfg.home).dir;
+  secretary.ownerOnlyDir(dir, process.platform);
+  const discord = createDiscord({ token: values.WARIFURI_DISCORD_TOKEN, channel: values.WARIFURI_DISCORD_CHANNEL, user: values.WARIFURI_DISCORD_USER });
+  const notifier = createNotifier({ ledger, discord, file: path.join(dir, 'discord.json'), publicUrl: null, night: schedule.night, log });
+  const watches = [
+    createDeadlineWatch({ ledger, tell: outside.notice, file: path.join(dir, 'deadlines.json'), night, log }),
+    createBirthdayWatch({
+      ledger, tell: outside.notice, file: path.join(dir, 'birthdays.json'),
+      days: Number(values.WARIFURI_BIRTHDAY_NOTICE_DAYS ?? 14), profiles: parseProfiles(values.WARIFURI_BIRTHDAY_NOTICE_PROFILES), night, log,
+    }),
+  ];
+  const off = { off: true };
+  const scheduler = createScheduler({
+    jobs: { nightly: schedule.jobs.nightly, morning: off, inbox: off, weekly: off, sync: off },
+    log,
+    run: async () => {
+      await outside.planNight();
+      return { code: 0 };
+    },
+    onTick: () => {
+      for (const w of watches) {
+        try {
+          w.tick();
+        } catch (err) {
+          log(`secretary: check failed: ${err.message}`);
+        }
+      }
+      notifier.tick().catch((err) => log(`discord: ${err.message}`));
+    },
+  });
+  scheduler.start();
+  log(`secretary: the role is held outside by device ${outside.device}; no claude is started here. Blocks of the next day: ${showWhen(schedule.jobs.nightly)}`);
+  return { stop: () => scheduler.stop() };
 }
 
 // The secretary's clock in serve, when WARIFURI_SECRETARY is on: { stop } or null. Only one
@@ -785,7 +845,7 @@ async function runGoogle(args) {
   return 0;
 }
 
-// warifuri secretary enable|disable|run <job>: see src/secretary/secretary.mjs.
+// warifuri secretary enable|disable|outside <device>|run <job>: see src/secretary/secretary.mjs.
 async function runSecretary(args) {
   const [sub, ...rest] = args;
   let parsed;
@@ -795,9 +855,10 @@ async function runSecretary(args) {
     return usage(err.message);
   }
   const { values, positionals } = parsed;
-  if (!['enable', 'disable', 'run'].includes(sub)) return usage('secretary takes enable, disable or run');
+  if (!['enable', 'disable', 'outside', 'run'].includes(sub)) return usage('secretary takes enable, disable, outside or run');
+  if (sub === 'outside' && positionals.length !== 1) return usage('secretary outside takes one device name');
   if (sub === 'run' && (positionals.length !== 1 || !JOBS.includes(positionals[0]))) return usage(`secretary run takes one job: ${JOBS.join(', ')}`);
-  if (sub !== 'run' && positionals.length !== 0) return usage(`secretary ${sub} takes no argument`);
+  if (['enable', 'disable'].includes(sub) && positionals.length !== 0) return usage(`secretary ${sub} takes no argument`);
   const cfg = settingsFor('secretary', values);
   if (cfg === 2) return 2;
   warn(cfg);
@@ -835,7 +896,8 @@ async function runSecretary(args) {
   }
   let out;
   try {
-    out = sub === 'enable' ? secretary.enable(cfg) : secretary.disable(cfg);
+    if (sub === 'outside') out = secretary.giveOutside(cfg, positionals[0]);
+    else out = sub === 'enable' ? secretary.enable(cfg) : secretary.disable(cfg);
   } catch (err) {
     return fail(err, `secretary ${sub} failed`);
   }

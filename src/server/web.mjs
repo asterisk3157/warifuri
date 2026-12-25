@@ -30,7 +30,7 @@ import { fileURLToPath } from 'node:url';
 import express from 'express';
 import { CLOSED_STATES } from '../ledger/rules.mjs';
 import { LedgerError, SECRETARY_THREAD, AGENT_THREAD, ATTACHMENTS_MAX, activityKind, PREP_RATINGS } from '../ledger/ledger.mjs';
-import { PROPOSAL_ANSWERS, MESSAGE_MAX, ANSWER_MAX, AUTONOMY_KINDS } from '../ledger/rules.mjs';
+import { PROPOSAL_ANSWERS, MESSAGE_MAX, ANSWER_MAX, AUTONOMY_KINDS, AUTONOMY_LEVELS } from '../ledger/rules.mjs';
 import { paths as secretaryPaths } from '../secretary/secretary.mjs';
 import { listBackups } from '../ledger/backup.mjs';
 import { calendarSvg } from '../calendar/image.mjs';
@@ -53,6 +53,9 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const ASSETS_DIR = path.join(HERE, '..', 'web');
 const PACKAGE = path.join(HERE, '..', '..', 'package.json');
 
+// The open checks decided on the Web screens only (関所): an answer of a task's conversation before
+// it goes to an AI outside, and a task from outside before it may be started.
+const GATES = ['origin', 'outside'];
 export const PAGES = ['calendar', 'tasks', 'checks', 'server', 'secretary', 'knowledge', 'settings'];
 export const LOGIN_MS = 15 * 60 * 1000;
 export const SESSION_MS = 30 * 24 * 60 * 60 * 1000;
@@ -364,7 +367,7 @@ export function privacyHtml(contact) {
 // the GitHub login of the person, when the GitHub login is on. limit: the rate limit per
 // address. githubLogin: whether the login page offers GitHub (the router of oauth.mjs then
 // calls finishLogin). operatorContact: how to reach the operator, for /privacy, or null. cameras: the cameras (cameras.mjs) for カメラ, or none. cameraAuth: their login (user:password), or null. chat: the conversation runner (src/secretary/chat.mjs), or null when the
-// secretary is off. now: the clock (ms). Returns { router, mode, issueLogin, finishLogin, upgrade, closeUpgrades }
+// secretary is off. outside: the secretary's work in code, when an AI outside holds the role, or null. now: the clock (ms). Returns { router, mode, issueLogin, finishLogin, upgrade, closeUpgrades }
 // (upgrade: the server's 'upgrade' listener, for the cameras' WebSockets).
 export function createWeb({
   ledger,
@@ -377,6 +380,7 @@ export function createWeb({
   operatorContact = null,
   chat = null,
   secretaryDevice = null,
+  outside = null,
   serverDevices = [],
   monitor = null,
   cameras = [],
@@ -580,6 +584,10 @@ export function createWeb({
       secretary_unread: ledger.secretaryUnread(),
       // For the badge on 確認: what an AI finished and the person has not looked at.
       checks_open: ledger.checkCounts().open,
+      // The AI outside that is the secretary, or null: the screens then send the person to it, and
+      // 確認 is in the menu only while something there can be decided nowhere else.
+      secretary_outside: outside?.device ?? null,
+      gates_open: ledger.listChecks().filter((c) => GATES.includes(c.kind)).length,
       // Whether カメラ is in the menu.
       cameras: cameras.length > 0,
       // Whether デスク is in the menu (its window is set).
@@ -888,7 +896,7 @@ export function createWeb({
     const messages = thread ? ledger.listMessages(thread.id, { limit: SECRETARY_MESSAGES }) : [];
     const status = chat ? chat.status() : { on: false, replying: false, waiting: 0 };
     return {
-      now: nowIso(), secretary: { on: status.on, replying: status.replying }, thread: thread?.id ?? null,
+      now: nowIso(), secretary: { on: status.on, replying: status.replying, ...(outside ? { outside: outside.device } : {}) }, thread: thread?.id ?? null,
       items: messages.filter(shown).map(messageOut), threads: ledger.threadCounts(),
     };
   };
@@ -936,13 +944,13 @@ export function createWeb({
   // goes to an AI outside, and a task from outside before it may be started. The rest of the open
   // checks are answered in the conversation that was told of them; here are only those no
   // conversation was told of, and how many are left to the conversations (elsewhere).
-  const GATES = ['origin', 'outside'];
   const checksOut = () => {
     const told = ledger.deliveredChecks();
     const open = ledger.listChecks();
     const gates = open.filter((c) => GATES.includes(c.kind));
-    const untold = open.filter((c) => !GATES.includes(c.kind) && !told.has(c.id));
-    return { now: nowIso(), gates: gates.map(checkOut), untold: untold.map(checkOut), elsewhere: open.length - gates.length - untold.length };
+    // An AI outside that is the secretary tells the person of every other one.
+    const untold = outside ? [] : open.filter((c) => !GATES.includes(c.kind) && !told.has(c.id));
+    return { now: nowIso(), outside: outside?.device ?? null, gates: gates.map(checkOut), untold: untold.map(checkOut), elsewhere: open.length - gates.length - untold.length };
   };
   const withColors = (out) => ({ ...out, colors: profileColors(home, [...new Set([...out.gates, ...out.untold].map((c) => c.profile).filter(Boolean))]) });
   api.get('/checks', (req, res) => res.json(withColors(checksOut())));
@@ -1201,7 +1209,7 @@ export function createWeb({
       github: { owners: github.owners, others: github.others },
       profiles: profileNames(),
       people: { count: list.count, more: list.more, people: list.people.map((p) => ledger.people.get(p.id, { all: true })), unassigned: list.unassigned },
-      secretary: Boolean(chat?.on),
+      secretary: Boolean(chat?.on), ...(outside ? { outside: outside.device } : {}),
     };
   };
   const WEB = { actor: 'web', device: null };
@@ -1220,6 +1228,23 @@ export function createWeb({
     try {
       const t = ledger.update(req.params.id, { prep_wanted: req.body.wanted }, WEB);
       res.json({ id: t.id, prep_wanted: t.prep_wanted });
+    } catch (err) {
+      refused(res, err);
+    }
+  });
+  // How far a kind of the secretary's work is left to it: { level: ask | act_then_tell }. Only while
+  // an AI outside is the secretary: it may not widen this itself, so the person does it here.
+  api.post('/autonomy/:kind', sameOrigin, smallJson, (req, res) => {
+    if (!outside) {
+      res.status(409).json({ error: 'refused', problems: ['任せ方は、秘書との会話で変えます'] });
+      return;
+    }
+    if (!exact(req.body, ['level']) || !AUTONOMY_LEVELS.includes(req.body.level)) {
+      res.status(400).json({ error: 'refused', problems: ['送る形は { "level": "ask" か "act_then_tell" } です'] });
+      return;
+    }
+    try {
+      res.json(ledger.setAutonomyByPerson(req.params.kind, req.body.level, { by_person: true }, WEB));
     } catch (err) {
       refused(res, err);
     }
@@ -1345,7 +1370,7 @@ export function createWeb({
       .map((a) => ({ client_id: a.client_id, client_name: names.get(a.client_id) ?? null, device: a.device, last_token_at: a.last_at }))
       .sort((a, b) => (a.last_token_at < b.last_token_at ? 1 : -1));
     // The secretary's autonomy, to look at only: it changes in the conversation with the secretary.
-    const autonomy = { secretary: Boolean(chat?.on), ...ledger.listAutonomy() };
+    const autonomy = { secretary: Boolean(chat?.on), outside: outside?.device ?? null, ...ledger.listAutonomy() };
     // The person's settings that scheduling reads, to look at only: they change in the conversation with the secretary.
     const { life, places: where, limits, week, onboarding, priorities, defaults } = readSettings(ledger);
     // The profiles (生活の分け方) with whether their goals are led by the person, from their folders and places.

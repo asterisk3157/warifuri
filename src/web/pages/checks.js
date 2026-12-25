@@ -128,7 +128,7 @@ function render(data, ctx) {
     section('外の AI に任せる前の確認', data.gates, data, ctx),
     section('手元の会話に届かなかったもの', data.untold, data, ctx),
     none ? h('section', { class: 'wf-surface' }, h('p', { class: 'wf-empty', text: '確認待ちはありません' })) : null,
-    data.elsewhere ? h('p', { class: 'wf-ck-hint wf-ck-elsewhere', text: `ほか ${data.elsewhere}件は手元の会話で確認します` }) : null);
+    data.elsewhere ? h('p', { class: 'wf-ck-hint wf-ck-elsewhere', text: `ほか ${data.elsewhere}件は${data.outside ? ` ${data.outside} との会話` : '手元の会話'}で確認します` }) : null);
 }
 
 function skeleton(ctx) {

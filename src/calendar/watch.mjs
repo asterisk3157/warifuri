@@ -12,6 +12,8 @@
 //   at once. A call is taken only when it names a channel of ours and carries that channel's
 //   token. Channels end after a week, so each is opened again a day before, and the old one
 //   closed. Polling goes on beside it, so a call that never came is caught up.
+// - With write on, warifuri's own blocks are written to the person's calendar before each read
+//   (push.mjs). A login that may not write is said once, and reading goes on.
 // - What changed (added, moved, gone) is handed to onChanges, which says it in the
 //   secretary's conversation. The first read of all says nothing.
 //
@@ -24,6 +26,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID, randomBytes, timingSafeEqual } from 'node:crypto';
 import { readSettings } from '../ledger/settings.mjs';
+import { writeOut, noScope } from './push.mjs';
 import { takeIn, readable, sourceOf, windowOf, GRACE_MS } from './takein.mjs';
 
 export const NOTIFY_PATH = '/api/google/calendar/notify';
@@ -65,9 +68,11 @@ const same = (a, b) => {
 // pollMs: how often the calendars are asked. pushAddress: the https URL Google calls
 // (<public URL>/api/google/calendar/notify), or null for no push. onChanges(changes): what
 // changed in the copy. onProblem(err) / onOk(): a run that could not reach Google, and the
-// first that could again.
+// first that could again. write: whether warifuri's blocks are written now, asked at each run;
+// onWriteProblem(err): Google would not let them be written.
 export function createCalendarWatch({
   ledger, google, home, pollMs = 60_000, pushAddress = null, onChanges = () => {}, onProblem = () => {}, onOk = () => {}, log = () => {},
+  write = () => false, onWriteProblem = () => {},
   now = () => new Date(), timers = globalThis, graceMs = GRACE_MS, platform = process.platform,
 }) {
   const file = stateFile(home);
@@ -96,6 +101,24 @@ export function createCalendarWatch({
     } catch (err) {
       // A channel Google has already forgotten ends by itself.
       if (err.status !== 404) once(`calendar: could not close a channel: ${err.message}`);
+    }
+  }
+
+  // Writes warifuri's own blocks to the person's calendar. Trouble here never stops the reading.
+  let noWrite = false;
+  async function writeBlocks(t) {
+    const calendar = list.find((c) => c.primary);
+    if (noWrite || !calendar || !write()) return;
+    try {
+      const n = await writeOut({ ledger, google, calendar, pushed: (state.pushed ??= {}), now: t });
+      if (n.created || n.changed || n.deleted) log(`calendar: ${n.created} written, ${n.changed} changed, ${n.deleted} deleted in Google Calendar`);
+      if (n.problems) once(`calendar: ${n.problems} block${n.problems === 1 ? '' : 's'} could not be written; tried again at the next check`);
+    } catch (err) {
+      once(`calendar: could not write to Google Calendar: ${err.message}`);
+      if (!noScope(err)) return;
+      // The login may only read: tried again after a restart.
+      noWrite = true;
+      onWriteProblem(err);
     }
   }
 
@@ -135,6 +158,8 @@ export function createCalendarWatch({
         delete state.calendars[id];
       }
     }
+    const mark = ledger.recordMark();
+    await writeBlocks(t);
     const window = windowOf(t);
     const reads = [];
     const failed = new Set();
@@ -166,7 +191,7 @@ export function createCalendarWatch({
       }
       await keepChannel(calendar, entry, t);
     }
-    const out = takeIn(ledger, { reads, window, skip: readSettings(ledger).calendar?.skip ?? [], all: full, failed, now: t, graceMs });
+    const out = takeIn(ledger, { reads, window, skip: readSettings(ledger).calendar?.skip ?? [], all: full, failed, now: t, graceMs, mark });
     for (const w of out.waiting) {
       const entry = state.calendars[w.calendar];
       if (entry && (!entry.recheckAt || new Date(entry.recheckAt) > w.until)) entry.recheckAt = w.until.toISOString();
