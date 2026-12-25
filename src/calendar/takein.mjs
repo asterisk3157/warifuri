@@ -107,9 +107,8 @@ const sameTime = (booking, piece) => booking.starts_at === piece.starts_at.toISO
 // that could not be read this time (their copies stay). Returns { changes, waiting, problems }:
 // changes as ledger.bookingChangesSince gives them (created, moved, deleted; a change of the
 // title alone is not listed), waiting: [{ calendar, until }] for events left for later
-// (graceMs), problems: how many events the ledger refused.
-export function takeIn(ledger, { reads, window, skip = [], all = false, failed = new Set(), now = new Date(), graceMs = GRACE_MS, writer = WRITER }) {
-  const mark = ledger.recordMark();
+// (graceMs), problems: how many events the ledger refused. mark: since when changes counts.
+export function takeIn(ledger, { reads, window, skip = [], all = false, failed = new Set(), now = new Date(), graceMs = GRACE_MS, writer = WRITER, mark = ledger.recordMark() }) {
   const kept = new Map();
   const waiting = [];
   let problems = 0;

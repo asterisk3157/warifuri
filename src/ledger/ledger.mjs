@@ -1429,8 +1429,10 @@ export function openLedger(path, options = {}) {
   // refused end the run; revoked (the person cancelled it after the fact) ends the run and
   // brings act_then_tell back to ask. about: the goal or task it concerned; an approval in a
   // goal the person leads (原則8) is not counted. A kind the person held at ask stays there.
+  // count false: the approval is told by an AI outside, which could tell one the person never
+  // gave, so it is recorded and not counted: such an AI never widens what it may do.
   // level_changed is 'raised', 'lowered' or null, with announce: the one line to tell the person.
-  function recordAutonomyOutcome(kind, outcome, { about } = {}, opts) {
+  function recordAutonomyOutcome(kind, outcome, { about, count = true } = {}, opts) {
     const w = requireWriter(opts);
     const def = autonomyKind(kind);
     if (!AUTONOMY_OUTCOMES.includes(outcome)) {
@@ -1451,6 +1453,9 @@ export function openLedger(path, options = {}) {
       if (goal?.human_led) {
         counted = false;
         reason = '人が主導するゴールでの了承なので、回数に数えませんでした(原則8)';
+      } else if (!count) {
+        counted = false;
+        reason = '外の AI が伝えた了承なので、回数に数えませんでした。「やってから知らせる」にするのは、Web の設定の画面です(原則13)';
       } else {
         streak += 1;
         if (level === 'ask' && streak >= AUTONOMY_STREAK) {
@@ -2304,16 +2309,18 @@ export function openLedger(path, options = {}) {
   }
 
   // A proposal of the secretary ({ kind, title, body, about? }) in the secretary's thread, open
-  // until the person answers it. kind is an autonomy kind; about a goal or task id.
-  function propose(fields, opts) {
+  // until the person answers it. kind is an autonomy kind; about a goal or task id. data: what
+  // warifuri's own code keeps with it (a plan to carry out; src/secretary/outside.mjs).
+  function propose(fields, opts, data = null) {
     const w = requireWriter(opts);
     const input = fields ?? {};
     const problems = unknownFields(input, ['kind', 'title', 'body', 'about']);
     const row = {
       role: 'secretary', kind: 'proposal', autonomy_kind: input.kind, title: tidyText(input.title), body: tidyText(input.body),
-      about: input.about ?? null, state: 'open',
+      about: input.about ?? null, state: 'open', ...(data ? { data } : {}),
     };
     problems.push(...checkProposal(row));
+    if (data && JSON.stringify(data).length > DATA_MAX) problems.push('data が大きすぎます');
     if (row.about !== null && !getTaskRow(row.about) && !getGoalRow(row.about)) problems.push(`${row.about} というゴールやタスクはありません`);
     if (problems.length) throw new LedgerError(problems);
     return transaction(() => {
@@ -2328,7 +2335,8 @@ export function openLedger(path, options = {}) {
   // (words optional). In one transaction: the proposal is marked, the outcome is recorded for
   // its autonomy kind (原則13), and a system message tells the session what was answered.
   // Returns { proposal, outcome, message }.
-  function answerProposal(id, { answer, said } = {}, opts) {
+  // count: as recordAutonomyOutcome takes it.
+  function answerProposal(id, { answer, said, count = true } = {}, opts) {
     const w = requireWriter(opts);
     const before = messageRow(id);
     const problems = [];
@@ -2344,7 +2352,7 @@ export function openLedger(path, options = {}) {
       const next = { ...before, state: answer, answer: words, answered_at: nowIso() };
       updateRow('messages', MESSAGE_COLUMNS, next);
       record(w, 'message', id, 'answer', diff(before, next, MESSAGE_COLUMNS));
-      const outcome = recordAutonomyOutcome(before.autonomy_kind, answer, { about: before.about ?? undefined }, w);
+      const outcome = recordAutonomyOutcome(before.autonomy_kind, answer, { about: before.about ?? undefined, count }, w);
       const lines = [`案「${before.title}」は${ANSWER_WORDS[answer]}。`];
       if (words) lines.push(`本人の言葉: ${words}`);
       if (outcome.announce) lines.push(outcome.announce);

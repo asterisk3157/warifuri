@@ -418,7 +418,8 @@ function drawPanel(ctx, rules) {
   p.drawer.classList.toggle('wf-kn-drawer-open', open);
   p.drawer.inert = !open;
   p.drawer.parentElement?.classList.toggle('wf-kn-talking', open);
-  p.fab.hidden = !person || open;
+  // While an AI outside is the secretary, people are told to it, not here.
+  p.fab.hidden = !person || open || Boolean(rules.outside);
   if (!person) return;
   const who = callName(person.name);
   p.fab.setAttribute('aria-label', `${who}について秘書と話す`);
