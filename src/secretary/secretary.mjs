@@ -276,6 +276,46 @@ export function setSecretaryPlugin(home, on) {
   return file;
 }
 
+// The role held by an AI outside (WARIFURI_SECRETARY=outside): { device }, { problem } when the
+// device cannot hold it, or null in any other mode. The device must be there already, be live
+// (a key or a GitHub login) and have no scope: the secretary decides over every profile, so a
+// device some of them are kept from cannot be it.
+export function outsideRole(cfg, ledger) {
+  if (cfg.values.WARIFURI_SECRETARY !== 'outside') return null;
+  const name = cfg.values.WARIFURI_SECRETARY_OUTSIDE_DEVICE;
+  if (!name) return { problem: 'WARIFURI_SECRETARY_OUTSIDE_DEVICE is not set' };
+  const device = ledger.listDevices().find((d) => d.name === name);
+  if (!device) return { problem: `there is no device ${name}; connect the AI outside first` };
+  if (device.revoked_at !== null) return { problem: `device ${name} is revoked` };
+  if (ledger.deviceScope(name)) return { problem: `device ${name} has a scope, so it cannot hold the secretary's role` };
+  return { device: name };
+}
+
+// `warifuri secretary outside <device>`: gives the role to an AI outside. The secretary's own key,
+// its settings and its conversation stay as they are, so that `secretary enable` takes the role
+// back. Nothing is written when the device cannot hold it.
+export function giveOutside(cfg, device) {
+  let ledger;
+  try {
+    ledger = openLedger(cfg.values.WARIFURI_DB);
+    const role = outsideRole({ values: { ...cfg.values, WARIFURI_SECRETARY: 'outside', WARIFURI_SECRETARY_OUTSIDE_DEVICE: device } }, ledger);
+    if (role.problem) return { lines: [], problems: [`${role.problem}. Nothing was changed.`] };
+  } catch (err) {
+    return { lines: [], problems: [err.message] };
+  } finally {
+    ledger?.close();
+  }
+  const lines = [
+    `wrote WARIFURI_SECRETARY_OUTSIDE_DEVICE=${device} in ${setSetting(cfg, 'WARIFURI_SECRETARY_OUTSIDE_DEVICE', device)}`,
+    `wrote WARIFURI_SECRETARY=outside in ${setSetting(cfg, 'WARIFURI_SECRETARY', 'outside')}`,
+  ];
+  // Agents' notes keep going to the inbox: the one with the role sorts them.
+  const plugins = setSecretaryPlugin(cfg.home, true);
+  if (plugins) lines.push(`wrote the secretary in ${plugins}, so agents' notes go to the inbox`);
+  lines.push('The key of the secretary here was not touched. Restart warifuri serve. To take the role back: warifuri secretary enable');
+  return { lines, problems: [] };
+}
+
 // `warifuri secretary disable`: the schedule off, and the secretary's key revoked.
 export function disable(cfg) {
   const lines = [`wrote WARIFURI_SECRETARY=off in ${setSetting(cfg, 'WARIFURI_SECRETARY', 'off')}`];

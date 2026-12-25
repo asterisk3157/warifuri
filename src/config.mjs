@@ -200,10 +200,17 @@ export const SETTINGS = [
   {
     name: 'WARIFURI_SECRETARY',
     section: 'secretary',
-    about: '秘書の定時の仕事。on にすると、serve が決まった時刻に秘書(claude -p)を起こす。warifuri secretary enable と disable が書く',
+    about: '秘書の定時の仕事。on にすると、serve が決まった時刻に秘書(claude -p)を起こす。outside にすると、秘書の役を WARIFURI_SECRETARY_OUTSIDE_DEVICE の外の AI に渡し、serve は claude を起こさず、AI の要らない仕事(締切と誕生日の知らせ、毎晩の枠入れ、エージェントからの予定の頼み)だけを行う。warifuri secretary enable、disable、outside が書く',
     def: 'off',
     commands: SECRETARY,
-    check: (v) => (v === 'on' || v === 'off' ? null : 'must be on or off'),
+    check: (v) => (['on', 'off', 'outside'].includes(v) ? null : 'must be on, off or outside'),
+  },
+  {
+    name: 'WARIFURI_SECRETARY_OUTSIDE_DEVICE',
+    section: 'secretary',
+    about: '秘書の役を持つ外の AI のデバイスの名前(WARIFURI_SECRETARY=outside のとき)。見せる範囲(key scope)の付いていない、すでにあるデバイスだけを書ける。warifuri secretary outside が書く',
+    commands: SECRETARY,
+    check: (v) => (/^[A-Za-z0-9._-]{1,64}$/.test(v) ? null : 'must be 1-64 letters, digits, . _ -'),
   },
   {
     name: 'WARIFURI_SECRETARY_NIGHTLY',

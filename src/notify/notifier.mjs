@@ -69,6 +69,10 @@ export function noticeOf(m, link, { talking = false, mirror = false } = {}) {
   if (m.role === 'system' && m.data?.failure) return { text: `${m.body}${tail}`, mention: true };
   if (m.role === 'system' && m.data?.deadline) return { text: `${m.body}${tail}`, mention: true };
   if (m.role === 'system' && m.data?.auto_closed) return { text: `${m.body}${tail}`, mention: false };
+  // What code put in the schedule, and an event that landed on a block, while an AI outside is
+  // the secretary (src/secretary/outside.mjs).
+  if (m.role === 'system' && m.data?.plan) return { text: `${m.body}${tail}`, mention: false };
+  if (m.role === 'system' && m.data?.clash) return { text: `${m.body}${tail}`, mention: true };
   if (m.role === 'system' && m.data?.birthday) return { text: `${m.body}${tail}`, mention: false };
   if (m.role === 'secretary' && m.data?.alert && m.body.trim()) {
     return { text: `${clip(m.body, BODY_MAX)}${talking ? '' : tail}`, mention: true, components: replyComponents(m) };

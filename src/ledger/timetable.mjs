@@ -289,9 +289,12 @@ function pairUp(olds, news) {
 
 // Whether the person moved a booking in their calendar: its time was last changed by the
 // calendar watch (the person dragged the event warifuri wrote).
-function movedByPerson(ledger, id) {
-  const timed = ledger.records(id).filter((r) => r.action === 'update' && (r.changes.starts_at || r.changes.ends_at));
-  return timed.at(-1)?.device === 'calendar-watch';
+// keepOf: devices that write on the person's words (the AI outside that holds the secretary's
+// role): what one of them put or moved last stays too.
+function movedByPerson(ledger, id, keepOf = []) {
+  const timed = ledger.records(id).filter((r) => ['create', 'update'].includes(r.action) && (r.changes.starts_at || r.changes.ends_at));
+  const last = timed.at(-1);
+  return (last?.action === 'update' && last.device === 'calendar-watch') || keepOf.includes(last?.device);
 }
 
 // The draft on the ledger for [from, to): from defaults to tomorrow (local midnight), to to one
@@ -303,8 +306,9 @@ function movedByPerson(ledger, id) {
 // travel booking); unbook the bookings to delete; changes [{ kind, booking_id, task_id?,
 // title, before, after, line }]; left the drafted tasks that got no block; habits_left the
 // habits of those days that fit nowhere.
-// ways: as planTravel takes it (the ways searched by transit), or none.
-export function timetableFor(ledger, { from, to, replan = false, ways } = {}) {
+// ways: as planTravel takes it (the ways searched by transit), or none. keepOf: as
+// movedByPerson takes it.
+export function timetableFor(ledger, { from, to, replan = false, ways, keepOf } = {}) {
   const now = ledger.now();
   const nowMs = now.getTime();
   if (from === undefined) {
@@ -392,7 +396,7 @@ export function timetableFor(ledger, { from, to, replan = false, ways } = {}) {
   const byTask = new Map(draftable.map((t) => [t.task_id, t]));
   const closed = (b) => ['done', 'discarded'].includes(b.task?.state);
   const movable = replan
-    ? stays.filter((b) => b.kind === 'task' && b.task_id && (byTask.has(b.task_id) || closed(b)) && ours(b) && !movedByPerson(ledger, b.id))
+    ? stays.filter((b) => b.kind === 'task' && b.task_id && (byTask.has(b.task_id) || closed(b)) && ours(b) && !movedByPerson(ledger, b.id, keepOf))
       .sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id))
     : [];
   const where = whereaboutsFor(ledger, wholeFrom, wholeTo, { settings, bookings: [...stays, ...travelBusy] });
