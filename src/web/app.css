@@ -307,6 +307,7 @@ a.wf-nav-item:hover { background-color: rgba(58,130,190,.08); color: var(--ink);
 .wf-grid-body { position: relative; }
 .wf-hours { display: flex; flex-direction: column; }
 .wf-hour { height: 52px; box-sizing: border-box; font-size: 13px; color: var(--sub); text-align: right; padding: 2px 8px 0 0; }
+.wf-hour-end { height: 24px; }
 .wf-daycol { position: relative; border-left: 1px solid var(--hair); }
 .wf-daycol.wf-weekend { background-color: var(--weekend); }
 .wf-hline { position: absolute; left: 0; right: 0; height: 52px; box-sizing: border-box; border-bottom: 1px solid var(--hair); }

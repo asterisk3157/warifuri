@@ -8,8 +8,9 @@ import { parseRoute, renderRoute } from '../route.js';
 import { GOOGLE_G } from '../google-mark.js';
 
 const ROW = 52;
-const H0 = 8;
-const H1 = 22;
+// The hours shown: 7:00 to 24:00.
+const H0 = 7;
+const H1 = 24;
 // mode is null until one is pressed: the week, or on a phone the day. pick: the day shown there,
 // counted from the first of the week. fresh: the sheet was just opened (it slides in once).
 // opener: the data key to give focus back to when it closes.
@@ -88,6 +89,9 @@ function dayEvents(bookings, day) {
 
 const hourOf = (ms, day) => (ms - day.getTime()) / 3600000;
 
+// The first hour shown: 7:00, or earlier when a booking starts before it (starts: in hours of its day).
+export const firstHour = (starts) => Math.max(0, Math.min(H0, ...starts.map(Math.floor)));
+
 export function rangeLabel(from, days) {
   if (days === 1) return `${from.getFullYear()}年${from.getMonth() + 1}月${from.getDate()}日（${WEEKDAYS[from.getDay()]}）`;
   const last = addDays(from, days - 1);
@@ -125,24 +129,12 @@ export function weekGrid({ from, days, shown, now, sel = null, onPick = null, ba
   const list = Array.from({ length: days }, (_, i) => addDays(from, i));
   const perDay = list.map((d) => dayEvents(shown.bookings, d));
   const allDay = list.map((d) => shown.bookings.filter((b) => coversDay(b, d)));
-  // Bookings outside 8:00–22:00 widen the hours shown.
-  let h0 = H0;
-  let h1 = H1;
-  perDay.forEach((evs, i) => {
-    for (const x of evs) {
-      h0 = Math.min(h0, Math.floor(hourOf(x.s, list[i])));
-      h1 = Math.max(h1, Math.ceil(hourOf(x.e, list[i])));
-    }
-  });
-  // Today in view: the hours reach the time now, so its line is always there.
-  if (list.some((d) => +d === +today)) {
-    const nowH = hourOf(now.getTime(), today);
-    h0 = Math.min(h0, Math.floor(nowH));
-    h1 = Math.max(h1, Math.min(24, Math.floor(nowH) + 1));
-  }
+  const h0 = firstHour(perDay.flatMap((evs, i) => evs.map((x) => hourOf(x.s, list[i]))));
+  const h1 = H1;
   const columns = `56px repeat(${days}, minmax(0, 1fr))`;
   const hours = [];
   for (let k = h0; k < h1; k += 1) hours.push(h('span', { class: 'wf-hour', text: `${k}:00` }));
+  hours.push(h('span', { class: 'wf-hour wf-hour-end', text: `${h1}:00` }));
   const height = (h1 - h0) * ROW;
   const head = days > 1
     ? h('div', { class: 'wf-grid wf-grid-head', style: { gridTemplateColumns: columns } }, h('span'),
