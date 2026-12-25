@@ -742,6 +742,14 @@ export function createWeb({
     return out.reverse().slice(0, TASK_LOG_MAX);
   };
 
+  // Where a task is worked on: the device that holds it now, or else the last one that started it
+  // (now: false); null when nobody has started it, or on the server's own (hidden) devices.
+  const taskDevice = (t) => {
+    const name = t.hold?.device
+      ?? ledger.records(t.id).filter((r) => activityKind('task', r.action, r.changes) === 'started').at(-1)?.device ?? null;
+    return name === null || hidden.has(name) ? null : { name, now: Boolean(t.hold) };
+  };
+
   const taskOut = (t, { all, before, closed }, inList) => {
     const prev = before.get(t.id) ?? [];
     // Tasks before this one that are still open, in this goal or another (順番待ち).
@@ -751,6 +759,7 @@ export function createWeb({
       next: t.next, waiting_on: t.waiting_on, waiting_for: t.waiting_for, defer_until: t.defer_until,
       closed_at: t.closed_at, goal_id: t.goal_id, body: t.body ?? null, done_when: t.done_when ?? null, result: t.result ?? null,
       hold: t.hold ? { device: t.hold.device, place_id: t.hold.place_id, place_name: t.hold.place_name, since: t.hold.since } : null,
+      device: taskDevice(t),
       after: prev.filter((id) => inList.has(id)),
       open_before: open.map((x) => ({ id: x.id, title: x.title })),
       blocked: t.state === 'ready' && open.length > 0,

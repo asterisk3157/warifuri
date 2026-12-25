@@ -352,7 +352,7 @@ a.wf-nav-item:hover { background-color: rgba(58,130,190,.08); color: var(--ink);
 .wf-bar > span { display: block; height: 6px; border-radius: 6px; background: var(--pastel); }
 .wf-flowbox { overflow-x: auto; padding: 14px; background: var(--well); border: 1px solid var(--hair); border-radius: 10px; }
 .wf-flow { position: relative; }
-.wf-flow svg { position: absolute; left: 0; top: 0; }
+.wf-flow > svg { position: absolute; left: 0; top: 0; }
 .wf-node { position: absolute; box-sizing: border-box; color: var(--ink); cursor: pointer; display: flex; flex-direction: column; justify-content: flex-start; gap: 5px; padding: 8px 10px; border-radius: 10px; background: var(--surface); border: 1px solid var(--line); text-align: left; font: inherit; overflow: hidden; transition: opacity .15s ease; }
 .wf-node:hover { background-color: var(--hover); }
 .wf-node[aria-pressed="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
@@ -392,6 +392,18 @@ a.wf-nav-item:hover { background-color: rgba(58,130,190,.08); color: var(--ink);
 .wf-node-over { color: var(--red); font-weight: 600; }
 .wf-node.wf-node-ready { border: 1.5px solid var(--green); }
 .wf-node.wf-node-prepped { border: 1.5px solid var(--accent); }
+.wf-tk-where { display: flex; align-items: center; gap: 4px 10px; min-width: 0; font-size: 12px; color: var(--sub); }
+.wf-node .wf-tk-where { margin-top: auto; }
+.wf-tk-prof, .wf-tk-dev { display: inline-flex; align-items: center; gap: 5px; min-width: 0; white-space: nowrap; }
+.wf-tk-prof > span:last-child, .wf-tk-dev > span { overflow: hidden; text-overflow: ellipsis; }
+.wf-tk-dev svg { flex: none; }
+.wf-tk-dev-now { color: var(--accent); font-weight: 600; }
+.wf-tk-gprof { font-size: 13px; color: var(--sub); }
+.wf-tk-ctl { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; flex: none; }
+.wf-tk-pick { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 14px; color: var(--sub); }
+.wf-tk-pick select { font: inherit; font-size: 15px; color: var(--ink); background: var(--surface); border: 1px solid var(--off); border-radius: 6px; padding: 6px 8px; min-width: 0; max-width: 220px; }
+.wf-tk-closed { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; color: var(--sub); cursor: pointer; }
+.wf-tk-closed input { width: 18px; height: 18px; margin: 0; accent-color: var(--accent); }
 .wf-tk-counts { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; flex: none; }
 .wf-tk-count { display: inline-flex; align-items: baseline; gap: 6px; padding: 5px 12px; border: none; border-radius: 999px; background: transparent; color: var(--sub); cursor: pointer; font: inherit; font-size: 14px; }
 .wf-tk-count:hover { color: var(--ink); background: var(--hover); }
@@ -426,8 +438,8 @@ a.wf-nav-item:hover { background-color: rgba(58,130,190,.08); color: var(--ink);
 .wf-tk-free-row { display: flex; flex-wrap: wrap; gap: 12px; }
 .wf-tk-free .wf-node { position: relative; flex: none; }
 .wf-tk-loose { display: grid; grid-template-columns: repeat(auto-fill, minmax(232px, 1fr)); gap: 10px; }
-.wf-node.wf-node-loose { position: relative; min-height: 92px; }
-.wf-node-loose.wf-node-small { min-height: 34px; }
+.wf-node.wf-node-loose { position: relative; min-height: 112px; }
+.wf-node-loose.wf-node-small { min-height: 34px; align-self: start; }
 .wf-prep-new { background: var(--accent-fill); color: var(--on-accent); font-weight: 600; }
 
 .wf-tk-veil { position: fixed; inset: 0; z-index: 40; background: rgba(10,14,20,.38); }
