@@ -1,181 +1,249 @@
 // The layout of the home network's map (構成図), without the DOM, so that it can be tested in
 // Node.
 //
-// Rows come from the lines: what is nearest to the internet is at the top, and a box stands one
-// row below the nearest box it is connected to. A tunnel (a VPN and the like) goes over the other
-// lines, so it only decides the row of a box nothing else reaches. What runs on a machine is listed inside its
-// box; a line to one of them is drawn to the box. Lines run down, across in the gap between two
-// rows, and down again; a line that passes a row gets a gap of its own between the boxes there.
+// The lines make a tree from the internet down. Where it fits, the tree is drawn wide: a row for
+// each step away from the internet, each box over what hangs from it, so no two lines meet. Where
+// it does not (a phone, a small window), it is drawn as an indented list of blocks, the line
+// running down the left. What runs on a machine stands inside its frame, and a line to one of them
+// is drawn to the frame. The lines that are no part of the tree (a loop, a tunnel) are led around
+// the boxes (netroute.js), and so are all of them once the person has moved boxes.
 
-export const SIZES = { W: 160, HEAD: 54, ITEM: 26, PAD: 8, GX: 20, LANE: 12, GAP: 26, PASS: 16, EDGE: 12 };
+import { U, elbow, labelAt, router } from './netroute.js';
 
-// { boxes: [{ id, x, y, w, h, items: [{ id, y }] }], lines: [{ from, to, kind, label, d, lx, ly }],
-//   width, height }: x and y are the top left corner, an item's y is from the top of its box, and
-// lx, ly is where the label goes.
-export function layoutNetwork({ nodes, links }, sizes = SIZES) {
-  const { W, HEAD, ITEM, PAD, GX, LANE, GAP, PASS, EDGE } = sizes;
+// Every length is a multiple of U, for the lines to go between.
+export const SIZES = { TILE: 112, TALL: 96, BLOCK: 208, HEAD: 48, CELL: 80, PAD: 8, GX: 16, GAP: 56, EDGE: 16, IN: 24 };
+const { TILE, TALL, BLOCK, HEAD, CELL, PAD, GX, GAP, EDGE, IN } = SIZES;
+const COLS = 4;
+// Past this many lines the way around is not looked for, so that a big map is still drawn at once.
+const ROUTED = 60;
+const snap = (v) => Math.floor(v / U) * U;
+
+// The tree: { trees: [id], kids: Map(id → [{ id, link }]), items: Map(id → [node]), rest: [link] }.
+// Breadth first from the internet, over all lines but tunnels; what is not reached so starts a tree
+// of its own.
+function treeOf({ nodes, links }) {
   const top = nodes.filter((n) => !n.on);
   const boxOf = new Map(nodes.map((n) => [n.id, n.on ?? n.id]));
-  const items = new Map(top.map((n) => [n.id, nodes.filter((x) => x.on === n.id)]));
-  const ends = links
-    .map((l) => ({ ...l, a: boxOf.get(l.from), b: boxOf.get(l.to) }))
+  const ends = links.map((l) => ({ ...l, kind: l.kind ?? 'wired', a: boxOf.get(l.from), b: boxOf.get(l.to) }))
     .filter((l) => l.a !== undefined && l.b !== undefined && l.a !== l.b);
-
-  // The rows, breadth first from the internet (or else from the first box). The boxes no line
-  // reaches start again below the internet's row, each with what it is connected to.
-  const row = new Map();
-  const spread = (queue, usable) => {
+  const kids = new Map(top.map((n) => [n.id, []]));
+  const seen = new Set();
+  const inTree = new Set();
+  const grow = (roots) => {
+    const queue = [...roots];
+    for (const id of roots) seen.add(id);
     while (queue.length) {
       const id = queue.shift();
-      for (const l of usable) {
+      for (const l of ends) {
         const other = l.a === id ? l.b : l.b === id ? l.a : null;
-        if (other === null || row.has(other)) continue;
-        row.set(other, row.get(id) + 1);
+        if (other === null || seen.has(other) || l.kind === 'tunnel') continue;
+        seen.add(other);
+        inTree.add(l);
+        kids.get(id).push({ id: other, link: l });
         queue.push(other);
       }
     }
   };
-  const physical = ends.filter((l) => l.kind !== 'tunnel');
-  const roots = top.filter((n) => n.kind === 'internet');
-  for (const n of roots.length ? roots : top.slice(0, 1)) row.set(n.id, 0);
-  spread([...row.keys()], physical);
-  for (;;) {
-    const left = top.filter((n) => !row.has(n.id));
-    if (!left.length) break;
-    const byTunnel = left.find((n) => ends.some((l) => (l.a === n.id && row.has(l.b)) || (l.b === n.id && row.has(l.a))));
-    if (byTunnel) {
-      const near = ends.flatMap((l) => (l.a === byTunnel.id ? [row.get(l.b)] : l.b === byTunnel.id ? [row.get(l.a)] : [])).filter((r) => r !== undefined);
-      row.set(byTunnel.id, Math.min(...near) + 1);
-      spread([byTunnel.id], physical);
-    } else {
-      row.set(left[0].id, 1);
-      spread([left[0].id], physical);
-    }
+  const trees = top.filter((n) => n.kind === 'internet').map((n) => n.id);
+  const main = trees.length;
+  grow(trees);
+  // The rest: what joins others first, so that it stands over them.
+  const joins = ['router', 'switch', 'wifi'];
+  for (const n of [...top.filter((x) => joins.includes(x.kind)), ...top]) {
+    if (seen.has(n.id)) continue;
+    trees.push(n.id);
+    grow([n.id]);
   }
-
-  // The cells of each row: the boxes, and a narrow pass for each line that goes on further down.
-  const rows = Array.from({ length: Math.max(-1, ...row.values()) + 1 }, () => []);
-  const cells = new Map();
-  const cell = (key, r, w, h) => {
-    const c = { key, r, w, h, near: [] };
-    cells.set(key, c);
-    rows[r].push(c);
-    return c;
-  };
-  for (const n of top) {
-    const list = items.get(n.id);
-    cell(n.id, row.get(n.id), W, HEAD + (list.length ? list.length * ITEM + PAD : 0));
-  }
-  const paths = ends.map((l, i) => {
-    const [a, b] = row.get(l.a) <= row.get(l.b) ? [l.a, l.b] : [l.b, l.a];
-    const path = [cells.get(a)];
-    for (let r = row.get(a) + 1; r < row.get(b); r += 1) path.push(cell(`pass ${i} ${r}`, r, PASS, 0));
-    path.push(cells.get(b));
-    for (let k = 1; k < path.length; k += 1) {
-      path[k].near.push(path[k - 1]);
-      path[k - 1].near.push(path[k]);
-    }
-    return { link: l, path };
-  });
-
-  // The order inside a row: by where the cells it is connected to stand, from the top and back.
-  const mean = (c, up) => {
-    const xs = c.near.filter((o) => (up ? o.r < c.r : o.r > c.r)).map((o) => o.cx);
-    return xs.length ? xs.reduce((s, x) => s + x, 0) / xs.length : c.cx;
-  };
-  const place = () => {
-    const wide = rows.map((cs) => cs.reduce((s, c) => s + c.w, 0) + GX * Math.max(0, cs.length - 1));
-    const width = Math.max(0, ...wide);
-    rows.forEach((cs, r) => {
-      let x = (width - wide[r]) / 2;
-      for (const c of cs) {
-        c.x = x;
-        c.cx = x + c.w / 2;
-        x += c.w + GX;
-      }
-    });
-    return width;
-  };
-  let inner = place();
-  for (let round = 0; round < 3; round += 1) {
-    for (const up of [true, false, true]) {
-      for (const cs of up ? rows : [...rows].reverse()) {
-        const at = new Map(cs.map((c) => [c, mean(c, up)]));
-        cs.sort((p, q) => at.get(p) - at.get(q));
-        inner = place();
-      }
-    }
-  }
-
-  // The gap below each row holds a lane for each box and kind of line that comes down from it, and
-  // one for each line between two boxes of the row.
-  const lanes = rows.map(() => new Map());
-  const lane = (r, key) => {
-    if (!lanes[r].has(key)) lanes[r].set(key, lanes[r].size);
-    return lanes[r].get(key);
-  };
-  const drawn = paths.map(({ link, path }, i) => {
-    if (path[0].r === path[1].r) return { link, path, across: lane(path[0].r, `across ${i}`) };
-    return { link, path, lanes: path.slice(0, -1).map((c) => lane(c.r, `${link.kind ?? 'wired'} ${c.key}`)) };
-  });
-  const rowTop = [];
-  let y = EDGE;
-  rows.forEach((cs, r) => {
-    rowTop.push(y);
-    y += Math.max(...cs.map((c) => c.h)) + (lanes[r].size ? GAP * 2 + LANE * (lanes[r].size - 1) : r < rows.length - 1 ? GAP : 0);
-  });
-  const height = y + EDGE;
-  const rowBottom = (r) => rowTop[r] + Math.max(...rows[r].map((c) => c.h));
-  const laneY = (r, n) => rowBottom(r) + GAP / 2 + LANE * n;
-
-  const lines = drawn.map(({ link, path, across, lanes: ls }) => {
-    // The lines of one kind leave a box together, each kind beside the others, and so do the
-    // lines across a row. From above, only a tunnel comes in beside the middle.
-    const side = across !== undefined ? -28 : link.kind === 'tunnel' ? 28 : 0;
-    const X = (c) => EDGE + c.cx + (c.w === PASS ? 0 : c === path[0] && link.kind === 'wireless' && !side ? 14 : side);
-    const bottom = (c) => (c.w === PASS ? rowTop[c.r] : rowTop[c.r] + c.h);
-    let d;
-    let label;
-    if (across !== undefined) {
-      const [p, q] = path;
-      const ly = laneY(p.r, across);
-      d = `M${X(p)} ${bottom(p)}V${ly}H${X(q)}V${bottom(q)}`;
-      label = [(X(p) + X(q)) / 2, ly];
-    } else {
-      d = `M${X(path[0])} ${bottom(path[0])}`;
-      ls.forEach((n, k) => { d += `V${laneY(path[k].r, n)}H${X(path[k + 1])}V${rowTop[path[k + 1].r]}`; });
-      const last = path.at(-1);
-      label = [X(last), rowTop[last.r] - GAP / 2];
-    }
-    return { from: link.from, to: link.to, kind: link.kind ?? 'wired', label: link.label ?? null, d, lx: label[0], ly: label[1] };
-  });
-  const boxes = top.map((n) => {
-    const c = cells.get(n.id);
-    return { id: n.id, x: EDGE + c.x, y: rowTop[c.r], w: W, h: c.h, items: items.get(n.id).map((it, k) => ({ id: it.id, y: HEAD + k * ITEM })) };
-  });
-  return { boxes, lines, width: inner + EDGE * 2, height };
+  return { trees, main, kids, items: new Map(top.map((n) => [n.id, nodes.filter((x) => x.on === n.id)])), rest: ends.filter((l) => !inTree.has(l)) };
 }
 
-// The same map for a phone, from the top down without lines: { network, hosts, others }, each a
-// list of { id, up: [{ id, kind, label }], items: [id] }. network: the internet and what joins the
-// machines; hosts: the machines with something inside, and the servers; others: the rest. Each list
-// is in the order of the rows above, and up is what the box is connected to on the way to the
-// internet (a tunnel goes over the other lines, so it is left out).
-const JOINS = ['internet', 'router', 'switch', 'wifi'];
-export function stackNetwork(map) {
-  const y = new Map(layoutNetwork(map).boxes.map((b) => [b.id, b.y]));
-  const boxOf = new Map(map.nodes.map((n) => [n.id, n.on ?? n.id]));
-  const out = { network: [], hosts: [], others: [] };
-  for (const n of map.nodes.filter((x) => !x.on).sort((a, b) => y.get(a.id) - y.get(b.id))) {
-    const items = map.nodes.filter((x) => x.on === n.id).map((x) => x.id);
-    const up = map.links
-      .filter((l) => l.kind !== 'tunnel' && (boxOf.get(l.from) === n.id || boxOf.get(l.to) === n.id))
-      .map((l) => ({ id: boxOf.get(l.from) === n.id ? l.to : l.from, kind: l.kind ?? 'wired', label: l.label ?? null }))
-      .filter((l) => y.get(boxOf.get(l.id)) < y.get(n.id));
-    out[items.length || n.kind === 'server' ? 'hosts' : JOINS.includes(n.kind) ? 'network' : 'others'].push({ id: n.id, up, items });
+// A box: a frame of so many columns when something runs on it, or else a tile (icon over name) or a
+// row (icon beside name).
+function shape(id, list, form, cols, room = BLOCK) {
+  if (!list.length) return { id, w: form === 'tile' ? TILE : Math.min(BLOCK, room), h: form === 'tile' ? TALL : HEAD, cols: 0, items: [] };
+  const c = Math.max(1, Math.min(cols, list.length));
+  return {
+    id, w: Math.max(c * CELL + PAD * 2, 176), h: HEAD + Math.ceil(list.length / c) * CELL + PAD, cols: c,
+    items: list.map((n, k) => ({ id: n.id, x: PAD + (k % c) * CELL, y: HEAD + Math.floor(k / c) * CELL })),
+  };
+}
+
+const lineOf = (link, d, label = null) => ({ from: link.from, to: link.to, kind: link.kind, label: link.label ?? null, d, ...(label ?? {}) });
+
+// The wide tree with frames of at most cols columns: { boxes, lines, width, height }.
+function wideOf(tree, cols, avail) {
+  const boxes = new Map([...tree.items].map(([id, list]) => [id, shape(id, list, 'tile', cols)]));
+  // Wired ones left, wireless ones right, so that their lines need not cross.
+  const kidsOf = (id) => [...tree.kids.get(id)].sort((a, b) => Number(a.link.kind === 'wireless') - Number(b.link.kind === 'wireless'));
+  const spans = new Map();
+  const span = (id) => {
+    const below = kidsOf(id);
+    const kids = below.reduce((sum, k) => sum + span(k.id), 0) + GX * Math.max(0, below.length - 1);
+    spans.set(id, { all: Math.max(kids, boxes.get(id).w), kids });
+    return spans.get(id).all;
+  };
+  const lines = [];
+  const place = (root, left, top) => {
+    const rows = [];
+    const down = (id, x, depth) => {
+      const b = boxes.get(id);
+      const { all, kids } = spans.get(id);
+      b.x = x + snap((all - b.w) / 2);
+      (rows[depth] ??= []).push(b);
+      let kx = x + snap((all - kids) / 2);
+      for (const k of kidsOf(id)) {
+        down(k.id, kx, depth + 1);
+        kx += spans.get(k.id).all + GX;
+      }
+    };
+    down(root, left, 0);
+    let y = top;
+    for (const row of rows) {
+      const tall = Math.max(...row.map((b) => b.h));
+      for (const b of row) {
+        b.y = y;
+        const x = b.x + b.w / 2;
+        const below = kidsOf(b.id);
+        const wireless = below.filter((k) => k.link.kind === 'wireless').map((k) => boxes.get(k.id));
+        // Each kind leaves the box beside the other and runs across at a height of its own.
+        const under = wireless.some((c) => c.x + c.w / 2 < x + U * 2);
+        const both = wireless.length > 0 && wireless.length < below.length;
+        for (const { id, link } of below) {
+          const c = boxes.get(id);
+          const cx = c.x + c.w / 2;
+          const air = link.kind === 'wireless' && both;
+          const px = air ? x + U * 2 : x;
+          const across = y + tall + (air === under ? U * 3 : U * 2);
+          const to = y + tall + GAP;
+          lines.push(lineOf(link, px === cx ? `M${px} ${y + b.h}V${to}` : `M${px} ${y + b.h}V${across}H${cx}V${to}`, { lx: cx, ly: to - U * 2 }));
+        }
+      }
+      y += tall + GAP;
+    }
+    return y - GAP;
+  };
+  let width = 0;
+  let y = EDGE;
+  let x = EDGE;
+  let foot = EDGE;
+  tree.trees.forEach((id, i) => {
+    const w = span(id);
+    if (i === tree.main || (x > EDGE && x + w + EDGE > avail)) {
+      y = i === 0 ? EDGE : foot + GAP / 2 + U / 2;
+      x = EDGE;
+    }
+    foot = Math.max(foot, place(id, x, y));
+    x += w + GX;
+    width = Math.max(width, x - GX + EDGE);
+  });
+  return { form: 'tile', boxes: [...boxes.values()], lines, width, height: foot + EDGE };
+}
+
+// The indented list, as wide as there is room.
+function rowsOf(tree, avail) {
+  const boxes = [];
+  const lines = [];
+  let y = EDGE;
+  const put = (id, x, link) => {
+    const room = snap(avail - EDGE - x);
+    if (boxes.length) y += link?.label ? U * 3 : U * 2;
+    const b = { ...shape(id, tree.items.get(id), 'row', Math.max(1, Math.min(COLS * 2, Math.floor((room - PAD * 2) / CELL))), room), x, y };
+    boxes.push(b);
+    y += b.h;
+    // The wireless ones first: their line runs inside the wired one, and ends before it turns in.
+    for (const k of [...tree.kids.get(id)].sort((p, q) => Number(q.link.kind === 'wireless') - Number(p.link.kind === 'wireless'))) {
+      const c = put(k.id, x + IN, k.link);
+      const down = x + (k.link.kind === 'wireless' ? U * 2 : U);
+      lines.push(lineOf(k.link, `M${down} ${b.y + b.h}V${c.y + HEAD / 2}H${c.x}`, { lx: c.x + U / 2, ly: c.y - 10, start: true }));
+    }
+    return b;
+  };
+  for (const id of tree.trees) put(id, EDGE, null);
+  return { form: 'row', boxes, lines, width: avail, height: y + EDGE };
+}
+
+const hits = (a, b, gap) => a.x < b.x + b.w + gap && b.x < a.x + a.w + gap && a.y < b.y + b.h + gap && b.y < a.y + a.h + gap;
+
+// The place nearest to where a box is that keeps clear of the others, inside the width.
+export function settle(box, others, width) {
+  const free = (x, y) => x >= U && y >= U && x + box.w <= width - U && !others.some((o) => hits({ ...box, x, y }, o, U * 2));
+  const x0 = Math.max(U, Math.min(snap(box.x + U / 2), snap(width - U - box.w)));
+  const y0 = Math.max(U, snap(box.y + U / 2));
+  for (let r = 0; r <= 120; r += 1) {
+    const ring = [];
+    for (let k = -r; k <= r; k += 1) ring.push([k, -r], [k, r], [-r, k], [r, k]);
+    ring.sort((a, b) => a[0] ** 2 + a[1] ** 2 - b[0] ** 2 - b[1] ** 2);
+    const at = ring.find(([dx, dy]) => free(x0 + dx * U, y0 + dy * U));
+    if (at) return { x: x0 + at[0] * U, y: y0 + at[1] * U };
+  }
+  return { x: Math.max(U, Math.min(x0, U)), y: Math.max(U, ...others.map((o) => o.y + o.h + U * 2)) };
+}
+
+// The boxes where the person put them. One that has no place yet (new since then) starts from its
+// own place in the plain layout, and one that would lie on another moves off it.
+function movedOf(tree, plain, saved) {
+  const auto = new Map(plain.boxes.map((b) => [b.id, b]));
+  const width = Math.max(plain.width, ...Object.entries(saved.at).filter(([id]) => auto.has(id))
+    .map(([id, [x, , cols]]) => snap(x + shape(id, tree.items.get(id), saved.form, cols || COLS / 2).w + U)));
+  const known = (id) => Object.hasOwn(saved.at, id);
+  const boxes = [];
+  for (const id of [...auto.keys()].sort((a, b) => Number(known(b)) - Number(known(a)))) {
+    const [x, y, cols] = known(id) ? saved.at[id] : [auto.get(id).x, auto.get(id).y, auto.get(id).cols];
+    const b = { ...shape(id, tree.items.get(id), saved.form, cols || COLS / 2), x, y };
+    boxes.push({ ...b, ...settle(b, boxes, width) });
+  }
+  return { form: saved.form, boxes, lines: [], width, height: Math.max(0, ...boxes.map((b) => b.y + b.h)) + EDGE * 2 };
+}
+
+// { form: 'tile' | 'row', boxes: [{ id, x, y, w, h, cols, items: [{ id, x, y }] }],
+//   lines: [{ from, to, kind, label, d, lx, ly, start? }], width, height }: an item's place is
+// from the corner of its box; lx, ly is the middle of the label, or its left end with start.
+// avail: the width there is. phone: the list, whatever fits. saved: where the person put the boxes
+// ({ form, at: { id: [x, y, cols] } }), or null.
+export function layoutNetwork(map, { avail = 960, phone = false, saved = null } = {}) {
+  const room = snap(avail);
+  const tree = treeOf(map);
+  if (!tree.trees.length) return { form: 'tile', boxes: [], lines: [], width: 0, height: 0 };
+  let out = null;
+  for (let cols = COLS; !phone && cols >= 2; cols -= 1) {
+    out = wideOf(tree, cols, room);
+    if (out.width <= room) break;
+    out = null;
+  }
+  out ??= rowsOf(tree, room);
+  let left = tree.rest;
+  if (saved) {
+    out = movedOf(tree, out, saved);
+    left = [...[...tree.kids.values()].flat().map((k) => k.link), ...tree.rest];
+  }
+  const box = new Map(out.boxes.map((b) => [b.id, b]));
+  const way = router(out.boxes, out.width, out.height);
+  const wide = (l) => l.label.length * 7 + 10;
+  for (const l of out.lines) {
+    way.mark(l.d);
+    // And off its label.
+    if (l.label) way.mark(`M${l.start ? l.lx : l.lx - wide(l) / 2} ${l.ly}H${l.start ? l.lx + wide(l) : l.lx + wide(l) / 2}`);
+  }
+  // The short ones first: they have the least choice.
+  const long = (l) => Math.abs(box.get(l.a).x - box.get(l.b).x) + Math.abs(box.get(l.a).y - box.get(l.b).y);
+  [...left].sort((p, q) => long(p) - long(q)).forEach((l, i) => {
+    const d = (i < ROUTED ? way.route(box.get(l.a), box.get(l.b)) : null) ?? elbow(box.get(l.a), box.get(l.b));
+    out.lines.push(lineOf(l, d));
+  });
+  // Their labels last, when it is known where every line runs.
+  const taken = [...out.boxes];
+  for (const l of out.lines) if (l.label && l.lx !== undefined) taken.push({ x: l.start ? l.lx : l.lx - wide(l) / 2, y: l.ly - 8, w: wide(l), h: 16 });
+  for (const l of out.lines) {
+    if (!l.label || l.lx !== undefined) continue;
+    const { x, y, start } = labelAt(l.d, wide(l), taken, out.lines.filter((o) => o !== l).map((o) => o.d));
+    Object.assign(l, { lx: x, ly: y }, start ? { start } : {});
+    taken.push({ x: start ? x : x - wide(l) / 2, y: y - 8, w: wide(l), h: 16 });
   }
   return out;
 }
+
+// What is kept of a layout when the person moves boxes in it.
+export const placesOf = (out) => ({ form: out.form, at: Object.fromEntries(out.boxes.map((b) => [b.id, [b.x, b.y, b.cols]])) });
 
 // Whether each node runs, by its monitor name: { id: 'up' | 'down' | 'off' | 'unknown' }, only for the
 // nodes that have one. down: it is stopped but should always run (off: it need not). detail: what the monitoring told (src/monitor/detail.mjs), or null. A guest

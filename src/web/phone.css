@@ -229,22 +229,11 @@
   .wf-row-vm > :nth-child(6)::before { content: 'GPU'; }
   .wf-row-vm > :nth-child(7)::before { content: 'ディスク'; }
 
-  /* 構成図: the boxes one under another (stacked in server-network.js). */
-  .wf-net-stack { display: flex; flex-direction: column; gap: 20px; padding: 14px; }
-  .wf-net-group { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
-  .wf-net-group > h2 { margin: 0; font-size: 14px; color: var(--sub); }
-  .wf-net-card { border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
-  .wf-net-stack .wf-net-head, .wf-net-stack .wf-net-item { display: flex; flex-direction: column; align-items: stretch; justify-content: center; gap: 2px; width: 100%; height: auto; min-height: 52px; padding: 8px 14px; }
-  .wf-net-stack .wf-net-item { min-height: 46px; border-top: 0; }
-  .wf-net-stack .wf-net-name { font-size: 16px; }
-  .wf-net-stack .wf-net-name b { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-  .wf-net-stack .wf-net-item b { font-weight: 500; }
-  .wf-net-kind { flex: none; font-size: 13px; color: var(--sub); }
-  .wf-net-guests { margin: 0 0 8px 20px; border-left: 2px solid var(--line); }
-  .wf-net-more { padding: 10px 14px 12px; border-top: 1px solid var(--hair); font-size: 15px; overflow-wrap: anywhere; }
-  .wf-net-more .wf-net-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 14px; align-items: baseline; }
-  .wf-net-more .wf-net-facts dd { margin: 0; }
-  .wf-net-more h3 { margin: 10px 0 6px; font-size: 14px; }
+  /* 構成図 */
+  .wf-net-bar { padding: 10px 14px; }
+  .wf-net-card { font-size: 16px; }
+  .wf-net-card .wf-net-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 14px; align-items: baseline; }
+  .wf-net-card .wf-net-facts dd { margin: 0; }
 
   /* カメラ、デスク */
   .wf-cam-big { width: 100%; }

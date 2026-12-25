@@ -7,8 +7,9 @@ import assert from 'node:assert/strict';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { openLedger, LedgerError } from '../src/ledger/ledger.mjs';
-import { readNetwork, writeNetwork, changeNetwork, checkNetwork } from '../src/ledger/network.mjs';
-import { changeOf, draftOf, layoutNetwork, networkStates, newId, notDrawn, stackNetwork } from '../src/web/netmap.js';
+import { readNetwork, writeNetwork, changeNetwork, checkNetwork, readPlaces, writePlaces } from '../src/ledger/network.mjs';
+import { changeOf, draftOf, layoutNetwork, networkStates, newId, notDrawn, placesOf, settle } from '../src/web/netmap.js';
+import { U, elbow, labelAt, pointsOf } from '../src/web/netroute.js';
 import { createServer } from '../src/server/mcp.mjs';
 
 const AGENT = { actor: 'device-key', device: 'laptop' };
@@ -85,83 +86,155 @@ test('a map that does not hold together is refused with every problem', () => {
   assert.match(problems(() => checkNetwork({ nodes: many }))[0], /100 件まで/);
 });
 
-test('layout: rows by the distance from the internet, guests inside their machine, nothing overlapping', () => {
-  const out = layoutNetwork(HOME);
-  const box = Object.fromEntries(out.boxes.map((b) => [b.id, b]));
-  assert.deepEqual(Object.keys(box).sort(), ['box-a', 'box-b', 'hub', 'net', 'phone', 'router']);
-  assert.ok(box.net.y < box.router.y && box.router.y < box.hub.y && box.hub.y < box['box-a'].y);
-  assert.equal(box.hub.y, box['box-b'].y);
-  assert.ok(box.phone.y > box['box-a'].y);
-  assert.deepEqual(box['box-a'].items.map((i) => i.id), ['photos', 'game']);
-  assert.ok(box['box-a'].h > box['box-b'].h);
-  for (const a of out.boxes) {
-    assert.ok(a.x >= 0 && a.y >= 0 && a.x + a.w <= out.width && a.y + a.h <= out.height, a.id);
-    for (const b of out.boxes) if (a !== b) assert.ok(a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y, `${a.id} ${b.id}`);
-  }
-  assert.equal(out.lines.length, HOME.links.length);
-});
-
-// The points of a path of M, V and H.
-function points(d) {
-  let x = 0;
-  let y = 0;
-  return [...d.matchAll(/([MVH])([-\d.]+)(?: ([-\d.]+))?/g)].map(([, c, a, b]) => {
-    if (c === 'M') [x, y] = [Number(a), Number(b)];
-    else if (c === 'V') y = Number(a);
-    else x = Number(a);
-    return [x, y];
-  });
-}
-
-test('layout: no line goes through a box, also when it passes rows, stays in one, or loops', () => {
-  const ids = ['net', 'a', 'b', 'c', 'd', 'e', 'f'];
-  const map = {
-    nodes: ids.map((id) => ({ id, name: id, kind: id === 'net' ? 'internet' : 'pc' })),
-    links: [['net', 'a'], ['net', 'b'], ['a', 'c'], ['b', 'd'], ['a', 'b'], ['c', 'd'], ['d', 'e'], ['c', 'net', 'tunnel'], ['e', 'net', 'tunnel']]
-      .map(([from, to, kind = 'wired']) => ({ from, to, kind })),
-  };
-  for (const m of [map, HOME]) {
-    const out = layoutNetwork(m);
-    for (const l of out.lines) {
-      const ps = points(l.d);
-      for (let i = 1; i < ps.length; i += 1) {
-        const [[x1, y1], [x2, y2]] = [ps[i - 1], ps[i]];
-        for (const b of out.boxes) {
-          const inside = Math.max(x1, x2) > b.x && Math.min(x1, x2) < b.x + b.w && Math.max(y1, y2) > b.y && Math.min(y1, y2) < b.y + b.h;
-          assert.ok(!inside, `${l.from}-${l.to} through ${b.id}`);
-        }
+const apart = (boxes) => {
+  for (const a of boxes) for (const b of boxes) if (a !== b) assert.ok(a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y, `${a.id} ${b.id}`);
+};
+const parts = (l) => pointsOf(l.d).slice(1).map((p, i) => [pointsOf(l.d)[i], p]);
+// No line goes through a box; each part of it is level or upright.
+const clear = (out) => {
+  for (const l of out.lines) {
+    for (const [[x1, y1], [x2, y2]] of parts(l)) {
+      assert.ok(x1 === x2 || y1 === y2, l.d);
+      for (const b of out.boxes) {
+        const inside = Math.max(x1, x2) > b.x && Math.min(x1, x2) < b.x + b.w && Math.max(y1, y2) > b.y && Math.min(y1, y2) < b.y + b.h;
+        assert.ok(!inside, `${l.from}-${l.to} through ${b.id}`);
       }
     }
   }
-  // A box nothing reaches is drawn too; with no internet, and with nothing at all, it still holds.
-  assert.ok(layoutNetwork(map).boxes.some((b) => b.id === 'f'));
-  assert.equal(layoutNetwork({ nodes: map.nodes.slice(1), links: [] }).boxes.length, 6);
-  assert.deepEqual(layoutNetwork({ nodes: [], links: [] }).boxes, []);
+};
+// Lines meet only when they leave the same box in the same way.
+const untangled = (out) => {
+  const touch = ([[a, b], [c, d]], [[e, f], [g, h]]) => Math.max(a, c) >= Math.min(e, g) && Math.max(e, g) >= Math.min(a, c) && Math.max(b, d) >= Math.min(f, h) && Math.max(f, h) >= Math.min(b, d);
+  for (const [i, l] of out.lines.entries()) {
+    for (const m of out.lines.slice(i + 1)) {
+      if (String(pointsOf(l.d)[0]) === String(pointsOf(m.d)[0])) continue;
+      for (const p of parts(l)) for (const q of parts(m)) assert.ok(!touch(p, q), `${l.d} meets ${m.d}`);
+    }
+  }
+};
+
+test('layout: rows by the distance from the internet, guests inside their machine, nothing overlapping', () => {
+  const out = layoutNetwork(HOME);
+  const box = Object.fromEntries(out.boxes.map((b) => [b.id, b]));
+  assert.equal(out.form, 'tile');
+  assert.deepEqual(Object.keys(box).sort(), ['box-a', 'box-b', 'hub', 'net', 'phone', 'router']);
+  assert.ok(box.net.y < box.router.y && box.router.y < box.hub.y && box.hub.y < box['box-a'].y);
+  assert.equal(box.hub.y, box['box-b'].y);
+  // Reached by a tunnel only: below the tree.
+  assert.ok(box.phone.y > box['box-a'].y);
+  assert.deepEqual(box['box-a'].items.map((i) => i.id), ['photos', 'game']);
+  for (const it of box['box-a'].items) assert.ok(it.x >= 0 && it.x + 80 <= box['box-a'].w && it.y + 80 <= box['box-a'].h);
+  assert.equal(out.lines.length, HOME.links.length);
+  apart(out.boxes);
+  clear(out);
 });
 
-test('on a phone: the network, the hosts with their guests, and the rest, each with the way to the internet', () => {
-  const out = stackNetwork({
-    nodes: [
-      { id: 'pc', name: 'pc', kind: 'pc' }, { id: 'nas', name: 'nas', kind: 'server' }, { id: 'photos', name: 'photos', kind: 'vm', on: 'nas' },
-      { id: 'box', name: 'box', kind: 'container', on: 'nas' }, { id: 'air', name: 'air', kind: 'wifi' }, { id: 'router', name: 'router', kind: 'router' },
-      { id: 'vpn', name: 'vpn', kind: 'service' }, { id: 'net', name: 'net', kind: 'internet' }, { id: 'desk', name: 'desk', kind: 'pc' }, { id: 'linux', name: 'linux', kind: 'vm', on: 'desk' },
-      { id: 'alone', name: 'alone', kind: 'device' },
-    ],
-    links: [
-      { from: 'net', to: 'router', label: '1 Gbps' }, { from: 'router', to: 'nas' }, { from: 'router', to: 'air' }, { from: 'air', to: 'pc', kind: 'wireless' },
-      { from: 'box', to: 'vpn', kind: 'tunnel' }, { from: 'router', to: 'desk' },
-    ],
+test('layout: on a phone, or where the tree does not fit, an indented list no wider than the room', () => {
+  for (const opts of [{ avail: 340, phone: true }, { avail: 300 }]) {
+    const out = layoutNetwork(HOME, opts);
+    const box = Object.fromEntries(out.boxes.map((b) => [b.id, b]));
+    assert.equal(out.form, 'row');
+    assert.ok(out.width <= opts.avail);
+    for (const b of out.boxes) assert.ok(b.x >= 0 && b.x + b.w <= out.width && b.y + b.h <= out.height, b.id);
+    assert.ok(box.net.x < box.router.x && box.router.x < box.hub.x);
+    apart(out.boxes);
+    clear(out);
+  }
+});
+
+// Made-up homes of many shapes, the same ones each time.
+function homes(count) {
+  let seed = 7;
+  const rand = (n) => { seed = (seed * 48271) % 2147483647; return seed % n; };
+  return Array.from({ length: count }, () => {
+    const nodes = [{ id: 'n0', name: 'n0', kind: 'internet' }];
+    const links = [];
+    const size = 2 + rand(12);
+    for (let i = 1; i < size; i += 1) {
+      nodes.push({ id: `n${i}`, name: `n${i}`, kind: 'server' });
+      links.push({ from: `n${rand(i)}`, to: `n${i}`, kind: rand(3) ? 'wired' : 'wireless' });
+      for (let g = rand(3) ? 0 : rand(10); g > 0; g -= 1) nodes.push({ id: `g${i}-${g}`, name: 'g', kind: 'vm', on: `n${i}` });
+    }
+    return { nodes, links, more: () => ({ nodes, links: [...links, { from: 'n0', to: `n${size - 1}`, kind: 'tunnel' }, { from: `n${rand(size)}`, to: `n${rand(size)}`, kind: 'wired' }] }) };
   });
-  const ids = (list) => list.map((b) => b.id);
-  assert.deepEqual(ids(out.network), ['net', 'router', 'air']);
-  // A PC with a VM in it is a host too.
-  assert.deepEqual(out.hosts.map((b) => [b.id, b.items]), [['nas', ['photos', 'box']], ['desk', ['linux']]]);
-  assert.deepEqual(ids(out.others).sort(), ['alone', 'pc', 'vpn']);
-  const up = (id) => [...out.network, ...out.hosts, ...out.others].find((b) => b.id === id).up;
-  assert.deepEqual(up('net'), []);
-  assert.deepEqual(up('router'), [{ id: 'net', kind: 'wired', label: '1 Gbps' }]);
-  assert.deepEqual(up('pc'), [{ id: 'air', kind: 'wireless', label: null }]);
-  assert.deepEqual([up('nas').map((l) => l.id), up('vpn'), up('alone')], [['router'], [], []]);
+}
+
+test('layout: the lines of a tree never meet, in either form, and no line goes through a box', () => {
+  for (const home of homes(120)) {
+    for (const opts of [{ avail: 4000 }, { avail: 360, phone: true }]) {
+      const tree = layoutNetwork(home, opts);
+      assert.equal(tree.form, opts.phone ? 'row' : 'tile');
+      apart(tree.boxes);
+      clear(tree);
+      untangled(tree);
+      // With a loop and a tunnel on top, led around the boxes.
+      const more = layoutNetwork(home.more(), opts);
+      apart(more.boxes);
+      clear(more);
+    }
+  }
+  assert.deepEqual(layoutNetwork({ nodes: [], links: [] }).boxes, []);
+  assert.equal(layoutNetwork({ nodes: HOME.nodes.slice(1), links: [] }).boxes.length, 5);
+});
+
+test('layout: boxes the person moved stay where they are, the lines go around, and a new one finds room', () => {
+  const auto = layoutNetwork(HOME);
+  const saved = placesOf(auto);
+  assert.deepEqual(saved.at.net, [...['x', 'y'].map((k) => auto.boxes.find((b) => b.id === 'net')[k]), 0]);
+  saved.at.router = [400, 480, 0];
+  saved.at.gone = [0, 0, 0];
+  const out = layoutNetwork(HOME, { saved });
+  const at = (o, id) => { const b = o.boxes.find((x) => x.id === id); return [b.x, b.y]; };
+  assert.deepEqual(at(out, 'router'), [400, 480]);
+  assert.deepEqual(at(out, 'net'), at(auto, 'net'));
+  apart(out.boxes);
+  clear(out);
+  // The cam is not placed yet; box-a got so many guests that it would reach over what is below.
+  const grown = { ...HOME, nodes: [...HOME.nodes, { id: 'cam', name: 'cam', kind: 'device' }, ...Array.from({ length: 9 }, (_, i) => ({ id: `v${i}`, name: 'v', kind: 'vm', on: 'box-a' }))] };
+  const later = layoutNetwork(grown, { saved });
+  assert.equal(later.boxes.length, auto.boxes.length + 1);
+  apart(later.boxes);
+  clear(later);
+  assert.ok(later.boxes.every((b) => b.x % U === 0 && b.y % U === 0));
+});
+
+test('layout: a moved list on a phone is no wider than the room', () => {
+  const opts = { avail: 356, phone: true };
+  const saved = placesOf(layoutNetwork(HOME, opts));
+  for (const [id, p] of Object.entries(saved.at)) saved.at[id] = [layoutNetwork(HOME, opts).boxes.find((b) => b.id === id).w > 200 ? 136 : 160, p[1], p[2]];
+  const out = layoutNetwork(HOME, { ...opts, saved });
+  assert.ok(out.width <= opts.avail, String(out.width));
+  apart(out.boxes);
+  clear(out);
+});
+
+test('settle: the nearest free place inside the width; elbow and labelAt', () => {
+  const other = { id: 'o', x: 96, y: 96, w: 112, h: 96 };
+  const box = { id: 'b', w: 112, h: 96 };
+  assert.deepEqual(settle({ ...box, x: 403, y: 300 }, [other], 800), { x: 400, y: 304 });
+  const off = settle({ ...box, x: 100, y: 180 }, [other], 800);
+  assert.deepEqual(off, { x: 104, y: 208 });
+  assert.equal(settle({ ...box, x: 900, y: 0 }, [], 800).x, 800 - U - 112);
+  assert.equal(elbow({ x: 0, y: 0, w: 100, h: 40 }, { x: 200, y: 100, w: 100, h: 40 }), 'M50 40V70H250V100');
+  assert.deepEqual([labelAt('M0 0V20H200V30', 64).x, labelAt('M0 0V20H200V30', 64).y], [100, 20]);
+  // Off a box that lies on the middle, and beside the line where another runs close by.
+  assert.ok(Math.abs(labelAt('M0 0V20H200V30', 40, [{ x: 80, y: 0, w: 40, h: 40 }]).x - 100) > 40);
+  assert.deepEqual(labelAt('M100 0V80', 50, [], ['M84 0V80']), { x: 106, y: 40, start: true });
+});
+
+test('places: kept for each screen apart from the map, only for its boxes, and null makes them automatic', (t) => {
+  const L = fresh(t);
+  writeNetwork(L, HOME, { version: 0 }, AGENT);
+  const before = readNetwork(L);
+  assert.deepEqual(readPlaces(L), { wide: null, narrow: null });
+  const at = { net: [8, 16, 0], 'box-a': [8, 200, 2] };
+  assert.deepEqual(writePlaces(L, 'wide', { form: 'tile', at: { ...at, photos: [0, 0, 0], none: [0, 0, 0] } }, AGENT), { wide: { form: 'tile', at }, narrow: null });
+  // The map and its version stay as they were.
+  assert.deepEqual(readNetwork(L), before);
+  for (const [view, places] of [['tall', null], ['wide', { form: 'x', at: {} }], ['wide', { form: 'tile', at: { net: [1.5, 0, 0] } }], ['wide', { form: 'tile', at: { net: [-8, 0, 0] } }], ['wide', { form: 'tile', at: { net: [8, 8] } }]]) {
+    assert.throws(() => writePlaces(L, view, places, AGENT), LedgerError);
+  }
+  assert.deepEqual(writePlaces(L, 'wide', null, AGENT), { wide: null, narrow: null });
 });
 
 test('the marks: a guest by name or number on its machine, a machine that is listed, unknown otherwise', () => {
@@ -199,7 +272,7 @@ test('the network tool and the Web screen read and change the same map', async (
   assert.deepEqual(await call(), { map: null, version: 0, updated_at: null });
   const wrote = await call({ map: HOME, version: 0 });
   assert.deepEqual(wrote.map, HOME);
-  assert.deepEqual(await web(), wrote);
+  assert.deepEqual(await web(), { ...wrote, places: { wide: null, narrow: null } });
 
   // One VM more, without the version and without the rest of the map.
   const added = await call({ change: { set_nodes: [{ id: 'mail', name: 'mail', kind: 'vm', on: 'box-b' }] } });
@@ -224,7 +297,15 @@ test('the network tool and the Web screen read and change the same map', async (
   assert.equal(ledger.records('network').at(-1).actor, 'web');
   assert.equal((await post({ change: { remove_nodes: ['cam'] } }, { Origin: 'https://evil.example' })).status, 403);
   for (const body of [{ change: { remove_nodes: ['cam'] }, map: null }, { change: null }, { change: { remove_nodes: ['none'] } }]) assert.equal((await post(body)).status, 400, JSON.stringify(body));
-  for (const f of ['/web/netmap.js', '/web/pages/server-network.js']) assert.equal((await fetch(`${base}${f}`)).status, 200, f);
+  // Where the boxes stand: written by the screen, and not told to agents.
+  const place = (body, headers = {}) => fetch(`${base}/web/api/server/network/places`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: base, ...headers }, body: JSON.stringify(body) });
+  const places = { form: 'row', at: { net: [16, 16, 0] } };
+  assert.equal((await place({ view: 'narrow', places }, { Origin: 'https://evil.example' })).status, 403);
+  for (const body of [{ view: 'narrow' }, { view: 'x', places }, { places }]) assert.equal((await place(body)).status, 400);
+  assert.deepEqual(await (await place({ view: 'narrow', places })).json(), { places: { wide: null, narrow: places } });
+  assert.deepEqual((await web()).places.narrow, places);
+  assert.equal((await call()).places, undefined);
+  for (const f of ['/web/netmap.js', '/web/netroute.js', '/web/net-icons.js', '/web/pages/server-network.js']) assert.equal((await fetch(`${base}${f}`)).status, 200, f);
 });
 
 test('change: only what is named changes, and it can make the first map', (t) => {
