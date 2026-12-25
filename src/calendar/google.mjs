@@ -1,6 +1,7 @@
-// Google Calendar, read with the person's own OAuth client: only what the calendar watch
-// (watch.mjs) needs. Reading only (the scope is calendar.readonly); warifuri never writes to
-// Google from here.
+// Google Calendar with the person's own OAuth client: only what the calendar watch (watch.mjs)
+// needs. Reading only (the scope is calendar.readonly), unless WARIFURI_GOOGLE_CALENDAR_WRITE
+// is on: the login then also asks for calendar.events, and push.mjs writes warifuri's own
+// blocks with event, insert, patch and remove. Nobody is ever sent an invitation or a notice.
 //
 // The client id, the client secret and the refresh token come from the settings
 // (WARIFURI_GOOGLE_…; the last two are secrets). The access token is kept in memory only. No
@@ -137,6 +138,22 @@ export function createGoogle({ clientId, clientSecret, refreshToken, fetch: fetc
         body: { id, type: 'web_hook', address, token: secret, ...(ttlSeconds ? { params: { ttl: String(ttlSeconds) } } : {}) },
       });
       return { resourceId: out.resourceId ?? null, expiration: Number(out.expiration) || null };
+    },
+    // One event, as it is now (a deleted one has the status cancelled, or is a 404 or 410).
+    async event(calendarId, id) {
+      return call('GET', `${eventsPath(calendarId)}/${encodeURIComponent(id)}`, { query: { fields: 'id,status,description,start,end' } });
+    },
+    // Makes an event with the id given; an id already used is a 409, also when that event was deleted.
+    async insert(calendarId, body) {
+      return call('POST', eventsPath(calendarId), { query: { sendUpdates: 'none', fields: 'id' }, body });
+    },
+    // Changes the fields given of an event.
+    async patch(calendarId, id, body) {
+      return call('PATCH', `${eventsPath(calendarId)}/${encodeURIComponent(id)}`, { query: { sendUpdates: 'none', fields: 'id' }, body });
+    },
+    // Deletes an event; it stays in the calendar's trash for a month.
+    async remove(calendarId, id) {
+      await call('DELETE', `${eventsPath(calendarId)}/${encodeURIComponent(id)}`, { query: { sendUpdates: 'none' } });
     },
     // Closes a channel.
     async stop({ id, resourceId }) {

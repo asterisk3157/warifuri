@@ -643,9 +643,14 @@ function startCalendarWatch(cfg, chat, ledger, outside = null) {
     else log('calendar: no push: WARIFURI_GOOGLE_CALENDAR_PUSH needs an https WARIFURI_PUBLIC_URL; polling only');
   }
   const pollMin = Number(values.WARIFURI_GOOGLE_CALENDAR_POLL ?? '1');
+  // warifuri's own blocks go to the calendar from here only when no secretary writes them.
+  const writes = values.WARIFURI_GOOGLE_CALENDAR_WRITE === 'on' && values.WARIFURI_SECRETARY !== 'on';
+  if (values.WARIFURI_GOOGLE_CALENDAR_WRITE === 'on' && !writes) log('calendar: WARIFURI_GOOGLE_CALENDAR_WRITE is not used while the secretary is on: the secretary writes the calendar');
   let failed = false;
   const watch = createCalendarWatch({
     ledger, google: createGoogle(google), home: cfg.home, pollMs: pollMin * 60_000, pushAddress, log,
+    write: () => writes && ledger.listAutonomy().kinds.find((k) => k.kind === 'write_calendar')?.level === 'act_then_tell',
+    onWriteProblem: () => chat.failure({ reason: 'google', text: 'Google カレンダーに書く許可がありません。サーバーで warifuri google login をやり直してください。' }),
     onChanges: (changes) => (outside ? outside.calendarChanged(changes) : chat.calendarChanged(changes, { wake: values.WARIFURI_GOOGLE_CALENDAR_WAKE === 'on' })),
     onOk: () => {
       failed = false;

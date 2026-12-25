@@ -1,4 +1,5 @@
-// `warifuri google login`: the person lets warifuri read their Google Calendar, once, with
+// `warifuri google login`: the person lets warifuri read their Google Calendar (and, with
+// WARIFURI_GOOGLE_CALENDAR_WRITE on, write its own blocks there), once, with
 // their own OAuth client (a "Desktop app" client of their Google Cloud project).
 //
 // The command prints a Google URL and listens on this machine (127.0.0.1). The person opens
@@ -22,14 +23,16 @@ import { createHash, randomBytes } from 'node:crypto';
 import { setEnvLine } from '../client/connect.mjs';
 import { decodeText, SECRETS_FILE } from '../config.mjs';
 import { AUTH_URL, SCOPE, tokenRequest, createGoogle } from './google.mjs';
+import { WRITE_SCOPE } from './push.mjs';
 
 const b64 = (buf) => buf.toString('base64url');
 
 // What one login needs: the URL to open, and the state and verifier to check the answer with.
-export function loginRequest({ clientId, redirectUri, state = b64(randomBytes(16)), verifier = b64(randomBytes(32)) }) {
+// write: ask to write events too (WARIFURI_GOOGLE_CALENDAR_WRITE).
+export function loginRequest({ clientId, redirectUri, write = false, state = b64(randomBytes(16)), verifier = b64(randomBytes(32)) }) {
   const url = new URL(AUTH_URL);
   const params = {
-    client_id: clientId, redirect_uri: redirectUri, response_type: 'code', scope: SCOPE, access_type: 'offline', prompt: 'consent', state,
+    client_id: clientId, redirect_uri: redirectUri, response_type: 'code', scope: write ? `${SCOPE} ${WRITE_SCOPE}` : SCOPE, access_type: 'offline', prompt: 'consent', state,
     code_challenge: b64(createHash('sha256').update(verifier).digest()), code_challenge_method: 'S256',
   };
   for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
@@ -98,11 +101,12 @@ export async function login(cfg, io, { fetch: fetchImpl = globalThis.fetch, time
     server.listen(0, '127.0.0.1', resolve);
   });
   const redirectUri = `http://127.0.0.1:${server.address().port}`;
-  const request = loginRequest({ clientId, redirectUri });
+  const write = cfg.values.WARIFURI_GOOGLE_CALENDAR_WRITE === 'on';
+  const request = loginRequest({ clientId, redirectUri, write });
   const rl = readline.createInterface({ input: io.input });
   let timer;
   try {
-    io.out('Open this URL in a browser and allow warifuri to read your calendar:');
+    io.out(`Open this URL in a browser and allow warifuri to read your calendar${write ? ' and to write its own blocks there' : ''}:`);
     io.out('');
     io.out(`  ${request.url}`);
     io.out('');

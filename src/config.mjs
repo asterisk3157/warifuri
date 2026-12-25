@@ -458,6 +458,13 @@ export const SETTINGS = [
     check: (v) => (v === 'on' || v === 'off' ? null : 'must be on or off'),
   },
   {
+    name: 'WARIFURI_GOOGLE_CALENDAR_WRITE',
+    about: 'warifuri が置いたタスク、習慣、移動の予定を、本人のメインの Google カレンダーに warifuri が自分で書く。設定の「秘書に任せること」で、カレンダーへの書き出しを任せているときだけ書く。on にしたあと、warifuri google login をやり直す。サーバーの秘書が on のときは秘書が書くので、使わない',
+    def: 'off',
+    commands: ['serve', 'google'],
+    check: (v) => (v === 'on' || v === 'off' ? null : 'must be on or off'),
+  },
+  {
     name: 'WARIFURI_GOOGLE_CALENDAR_WAKE',
     about: 'Google カレンダーの予定が変わったとき、秘書を起こして見てもらう。off では、変わったことを秘書の会話に書くだけで、秘書は次の回に読む。on にすると、変わるたびに秘書が1回動く。off でも、タスクや習慣の予定に重なる変更があれば、秘書を1回起こして知らせる',
     def: 'off',
