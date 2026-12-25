@@ -31,6 +31,9 @@ export const PLANNER = { actor: 'secretary-plan', device: 'secretary-plan' };
 export const SETTLE_DAYS = 7;
 export const SETTLE_MAX_DAYS = 31;
 
+// Words of a request to move or take away a booking there is, not to put one in.
+const CHANGE = /動か|ずら|移し|移動し|変更|早め|遅らせ|延ば|消し|削除|取り消|キャンセル|取りやめ/;
+
 const MIN = 60_000;
 const DAYS = '日月火水木金土';
 const ms = (v) => new Date(v).getTime();
@@ -198,6 +201,8 @@ export function createOutside({ ledger, device, transit = null, log = () => {} }
       };
       const ask = (why) => answer(false, `${why}。いつにするかを、いまの会話でユーザーに聞き、決まった日時を starts_at と ends_at に入れて、もう一度頼んでください。`);
 
+      // Moving or taking away a booking is not read out of a sentence: booking here would leave two.
+      if (CHANGE.test(text)) return answer(false, `予定を動かす、消すことは、ここではできません。予定はそのままです。${device} に頼むように、いまの会話でユーザーに伝えてください。`);
       const task = request.task_id ? ledger.get(request.task_id) : null;
       if (request.task_id && task?.kind !== 'task') throw new LedgerError([`${request.task_id} というタスクはありません`]);
       if (task && ['done', 'discarded'].includes(task.state)) return answer(false, 'このタスクは、もう閉じています。');

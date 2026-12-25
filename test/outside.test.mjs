@@ -146,6 +146,9 @@ test('settle: a time the person set, the first free time, and what only the pers
   assert.equal(day().length, 2);
   assert.equal(notes().length, 2);
   assert.match(ask({}).reply, /どのタスク/);
+  // A request to move or take away is never booked beside what is there.
+  assert.match(ask({ text: '9時の枠を15時に動かして', task_id: task.id, starts_at: at('15:00'), minutes: 60 }).reply, /予定はそのまま.*|ai に頼む/);
+  assert.equal(day().length, 2);
   assert.match(ask({ task_id: task.id, prefer: 'いい感じに' }).reply, /読み取れません/);
   assert.match(ask({ task_id: task.id, minutes: 900, by: '2026-11-04' }).reply, /空きがありません/);
   const worker = ledger.createTask({ title: 'Build', done_when: 'built', mode: 'ai_worker' }, HUMAN);
