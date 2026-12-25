@@ -30,6 +30,8 @@ import { comparablePath } from '../ledger/paths.mjs';
 import { noticeOf } from '../notify/notifier.mjs';
 import { createOAuth } from './oauth.mjs';
 import { scopedRegistrar, prepAllowed } from './scope.mjs';
+import { agentRegistrar, agentHeld, agentUnseen, AGENT_API } from './agent-scope.mjs';
+import { isAgentScope, isGuestScope, seesProfile, writesProfile } from '../ledger/scope.mjs';
 import { rateLimit } from './limit.mjs';
 import { createWeb } from './web.mjs';
 import { githubWebhook } from './github.mjs';
@@ -236,9 +238,12 @@ function buildServer(ledger, device, knowledge, thread = null, secretaryDevice =
   const readOnly = { readOnlyHint: true, openWorldHint: false };
   const write = { readOnlyHint: false, destructiveHint: false, openWorldHint: false };
   const writer = { actor: device.actor, device: device.name };
-  // A device with a scope (a guest) gets only the tools its scope allows, each wrapped so it
-  // sees only what it may (scope.mjs). Other devices get every tool as it is.
-  const tools = device.scope ? scopedRegistrar(server, ledger, device.scope, device.name) : server;
+  // A device with a scope gets only the tools its scope allows, each wrapped so it sees only
+  // what it may: a guest (scope.mjs), or an agent some profiles are kept from
+  // (agent-scope.mjs). Other devices get every tool as it is.
+  const guest = isGuestScope(device.scope);
+  const registrar = guest ? scopedRegistrar : agentRegistrar;
+  const tools = device.scope ? registrar(server, ledger, device.scope, device.name) : server;
 
   tools.registerTool(
     'board',
@@ -310,7 +315,7 @@ function buildServer(ledger, device, knowledge, thread = null, secretaryDevice =
       inputSchema: {},
       annotations: readOnly,
     },
-    async () => result({ rules: workableRules(Boolean(device.scope)), tasks: ledger.workable(), unsuited: ledger.unsuitedExamples() }),
+    async () => result({ rules: workableRules(guest), tasks: ledger.workable(), unsuited: ledger.unsuitedExamples() }),
   );
 
   tools.registerTool(
@@ -344,7 +349,7 @@ function buildServer(ledger, device, knowledge, thread = null, secretaryDevice =
       return result({
         now: at,
         since: from,
-        rules: workableRules(Boolean(device.scope)),
+        rules: workableRules(guest),
         workable,
         missed,
         ...(missed.length ? { notice: `前回の見回りからある、取ってよいタスクに手が付いていません: ${missed.join(', ')}。取るか、取らない理由を本人に伝えてください` } : {}),
@@ -395,7 +400,7 @@ function buildServer(ledger, device, knowledge, thread = null, secretaryDevice =
     },
     guarded(async ({ profile, place, limit, recent_days: recentDays }) => {
       const p = profile ?? (place === undefined ? undefined : resolvePlace(ledger, device.name, place, 'prep_candidates').profile ?? null);
-      // A guest is offered only the tasks it may write a 下調べ to.
+      // A device with a scope is offered only the tasks it may write a 下調べ to.
       const keep = device.scope ? (t) => prepAllowed(device.scope, t.profile ?? null) : undefined;
       // The secretary's writes do not count as someone working on a task.
       const quiet = typeof secretaryDevice === 'string' ? [secretaryDevice] : [];
@@ -422,7 +427,10 @@ function buildServer(ledger, device, knowledge, thread = null, secretaryDevice =
       inputSchema: { text: z.string(), limit: z.number().int().min(1).max(100).optional() },
       annotations: readOnly,
     },
-    async ({ text, limit }) => result(ledger.search(text, { limit: limit ?? 20 })),
+    async ({ text, limit }) => {
+      const keep = isAgentScope(device.scope) ? (r) => seesProfile(device.scope, ledger.get(r.id)?.profile ?? null) : null;
+      return result(ledger.search(text, { limit: limit ?? 20, keep }));
+    },
   );
 
   tools.registerTool(
@@ -702,6 +710,7 @@ function resolvePlace(ledger, device, value, tool = 'start') {
 function registerWriteTools(server, ledger, device, { write, writer, knowledge, thread, secretaryDevice, chat, prepDaily, desk = null }) {
   const tool = (name, description, inputSchema, fn, annotations = write) =>
     server.registerTool(name, { description, inputSchema, annotations }, guarded(onlyFor(name, fn)));
+  const guest = isGuestScope(device.scope);
   // Whether the secretary runs: a secretary device is set and, when the conversation is
   // given, it can answer. Bookings go through it only then, so nobody is left without a way.
   const secretaryRuns = typeof secretaryDevice === 'string' && (chat ? chat.on : true);
@@ -842,7 +851,7 @@ function registerWriteTools(server, ledger, device, { write, writer, knowledge, 
         }
       }
       // 原則19: what an AI outside makes comes from outside until the person has seen it.
-      return result(ledger.createTask({ ...given(args), ...(device.scope ? { unverified: true } : {}) }, writer));
+      return result(ledger.createTask({ ...given(args), ...(guest ? { unverified: true } : {}) }, writer));
     },
   );
 
@@ -899,13 +908,13 @@ function registerWriteTools(server, ledger, device, { write, writer, knowledge, 
       'place: the place id, or the directory you work in (the deepest place containing it on this device). ' +
       'This device holds one task per place: release the one you hold there (with next) before starting another. ' +
       'A task held elsewhere moves here. A task whose earlier tasks are still open can be started; the answer names them in open_before.',
-    device.scope
+    guest
       ? { task_id: z.string().min(1), hours: z.number().positive().max(GUEST_HOLD_MAX_HOURS).optional() }
       : { task_id: z.string().min(1), place: z.string().min(1) },
     async ({ task_id: taskId, place: value, hours }) => {
       // A guest has no directories: it holds with no place, for a while (原則: 外の AI の持ち).
-      const place = device.scope ? { id: null } : resolvePlace(ledger, device.name, value);
-      const expiresAt = device.scope ? new Date(Date.now() + (hours ?? GUEST_HOLD_HOURS) * 3600_000).toISOString() : null;
+      const place = guest ? { id: null } : resolvePlace(ledger, device.name, value);
+      const expiresAt = guest ? new Date(Date.now() + (hours ?? GUEST_HOLD_HOURS) * 3600_000).toISOString() : null;
       const before = ledger.get(taskId)?.hold ?? null;
       try {
         const task = ledger.start(taskId, { device: device.name, placeId: place.id, expiresAt }, writer);
@@ -928,7 +937,7 @@ function registerWriteTools(server, ledger, device, { write, writer, knowledge, 
     const list = ledger.preps(taskId);
     if (!list.length) return {};
     const [latest] = list;
-    const rate = device.scope ? '' : '読んで使ったら、rate_prep で使えたかどうかを返してください';
+    const rate = guest ? '' : '読んで使ったら、rate_prep で使えたかどうかを返してください';
     return {
       prep: {
         notice: `下調べがあります(${list.length}件)。読んでから始めてください。${rate}`,
@@ -1025,19 +1034,19 @@ function registerWriteTools(server, ledger, device, { write, writer, knowledge, 
         const bad = artifacts.filter((a) => !ARTIFACT_URL.test(a.url.trim()));
         if (bad.length) return refusal([`成果の置き場所(artifacts の url)は、URL か warifuri:<id> です(${bad.map((a) => a.url).join(', ')})`]);
       }
-      if (device.scope && state === 'done' && !(artifacts?.length)) {
+      if (guest && state === 'done' && !(artifacts?.length)) {
         return refusal(['外の AI が閉じるときは、成果の置き場所を artifacts に1つ以上渡します(URL か warifuri:<id>)。自分の機器の中にしかない成果は置き場所になりません(原則7)']);
       }
       const closed = ledger.setState(id, state, { ...given(extra), ...(artifacts?.length ? { artifacts } : {}) }, writer);
       const out = { ...closed };
       // What an AI outside closed waits for the person's look (確認待ち).
-      if (device.scope && closed.title !== undefined && ledger.get(id)?.kind === 'task') {
+      if (guest && closed.title !== undefined && ledger.get(id)?.kind === 'task') {
         const words = state === 'done' ? `終えた: ${extra.result ?? ''}` : `やめた: ${extra.reason ?? ''}`;
         out.check = ledger.addCheck({ kind: 'closed', title: closed.title, body: words.trim(), url: artifacts?.[0]?.url, task_id: id, ...(assumed?.length ? { assumed } : {}) }, writer).id;
       }
       // A 下調べ that was there but is not rated: ask for one, without stopping the close. Not
       // of an AI outside, which has no rate_prep.
-      const unrated = device.scope ? [] : ledger.preps(id).filter((p) => p.rating === null);
+      const unrated = guest ? [] : ledger.preps(id).filter((p) => p.rating === null);
       if (unrated.length) {
         out.prep_unrated = { ids: unrated.map((p) => p.id), notice: `評価のない下調べが${unrated.length}件あります。使えたかどうかを rate_prep で返してください` };
       }
@@ -1229,7 +1238,7 @@ function registerWriteTools(server, ledger, device, { write, writer, knowledge, 
   // 人 (people.mjs), kept as a table. A caller names a profile (profile, or place for its
   // profile) and sees the people in it, with that profile's free columns and memos. The
   // secretary may name none and see everyone, and may put people in other profiles.
-  // A guest is never the secretary, even on a server that lets any device call the secretary's tools.
+  // A device with a scope is never the secretary, even on a server that lets any device call the secretary's tools.
   const isSecretary = !device.scope && (secretaryDevice === undefined || device.name === secretaryDevice);
   const readOnly = { readOnlyHint: true, openWorldHint: false };
   const peopleScope = (place, profile, name) => {
@@ -1416,7 +1425,7 @@ function registerWriteTools(server, ledger, device, { write, writer, knowledge, 
   tool(
     'rename_profile',
     'Rename a profile, only on the person\'s word (by_person: true): its folder of knowledge, and in the ledger every goal, ' +
-      'place, person\'s membership, item and memo of it, the guest devices\' scopes and the week\'s slots that name it. The ' +
+      'place, person\'s membership, item and memo of it, the devices\' scopes and the week\'s slots that name it. The ' +
       'tasks follow their goal or place. to must be a name not in use: two profiles are not merged. Records written ' +
       'before keep the old name. Returns { profile, folder, moved }.',
     { profile: z.string().min(1), to: z.string().min(1), by_person: z.boolean().optional() },
@@ -1445,7 +1454,7 @@ function registerWriteTools(server, ledger, device, { write, writer, knowledge, 
   tool(
     'delete_profile',
     'Delete an empty profile, only on the person\'s word (by_person: true). It must have nothing left: no goals, places, ' +
-      'people, items or memos of it, no guest device or week slot naming it, and no files in its folder other than ' +
+      'people, items or memos of it, no device\'s scope or week slot naming it, and no files in its folder other than ' +
       'profile.yaml and empty knowledge.md or inbox.md. Otherwise it is refused with what is left, so nothing is lost: ' +
       'move or close those first (update a goal\'s profile, place for a place, sort_inbox for the inbox). The folder is ' +
       'moved to profiles/.deleted, not removed. Returns { profile, folder }.',
@@ -1460,7 +1469,7 @@ function registerWriteTools(server, ledger, device, { write, writer, knowledge, 
       const left = [];
       const counts = [['goals', 'ゴール'], ['places', '作業フォルダ'], ['people', '人'], ['items', '人の項目'], ['memos', '人のメモ'], ['week_slots', '週の型の枠']];
       for (const [k, label] of counts) if (usage[k]) left.push(`${label}が ${usage[k]} 件あります`);
-      if (usage.devices.length) left.push(`外の AI の範囲に入っています(${usage.devices.join('、')})`);
+      if (usage.devices.length) left.push(`デバイスの範囲に入っています(${usage.devices.join('、')})`);
       const files = profileContents(home, name);
       if (files.length) left.push(`フォルダにファイルがあります: ${files.slice(0, 20).join('、')}${files.length > 20 ? ` ほか ${files.length - 20} 件` : ''}`);
       if (left.length) return refusal([`プロフィール「${name}」には、まだ中身があるので消しません。先に移すか閉じます`, ...left]);
@@ -1631,8 +1640,13 @@ function registerWriteTools(server, ledger, device, { write, writer, knowledge, 
       if (device.name === secretaryDevice) return refusal(['秘書は自分に頼めません']);
       // A guest's request says so, with the profiles whose people or knowledge it may not see,
       // since the secretary's reply goes back to it as it is.
-      const guest = device.scope ? { guest: Object.keys(device.scope.hide).filter((p) => device.scope.hide[p].length) } : {};
-      const out = await chat.request({ from: device.name, ...fields, ...guest }, writer, { waitMs: (wait_seconds ?? ASK_SECRETARY_WAIT_MAX) * 1000 });
+      // So does the request of an agent some profiles are kept from.
+      const unseen = guest ? null : agentUnseen(device.scope);
+      const about = {
+        ...(guest ? { guest: Object.keys(device.scope.hide).filter((p) => device.scope.hide[p].length) } : {}),
+        ...(unseen ? { unseen } : {}),
+      };
+      const out = await chat.request({ from: device.name, ...fields, ...about }, writer, { waitMs: (wait_seconds ?? ASK_SECRETARY_WAIT_MAX) * 1000 });
       if (out.timedOut) {
         return result({ status: 'waiting', request_id: out.request.id, say: '秘書に頼みました。決まったら秘書の画面に出ます' });
       }
@@ -1981,13 +1995,16 @@ function apiRouter(ledger, limit, secretaryRuns = () => false, home = null, publ
       res.status(401).set('WWW-Authenticate', 'Bearer').json({ error: 'a valid device key is required' });
       return;
     }
-    // A guest's key is for /mcp alone: the hooks' answers (brief, held) are an agent's.
-    if (ledger.deviceScope(device.name)) {
+    // A guest's key is for /mcp alone: the hooks' answers (brief, held) are an agent's. An
+    // agent with a scope gets what its hooks ask, and no more.
+    const scope = ledger.deviceScope(device.name);
+    if (scope && !(isAgentScope(scope) && AGENT_API.has(`${req.method} ${req.path}`))) {
       res.status(403).json({ error: 'this device key is scoped to /mcp' });
       return;
     }
     ledger.markSeen(device.name);
     req.device = device.name;
+    req.scope = scope;
     next();
   });
   // The task this device holds in the place dir falls in (outside any place: the one it holds
@@ -2000,6 +2017,10 @@ function apiRouter(ledger, limit, secretaryRuns = () => false, home = null, publ
     }
     const place = ledger.placeFor(req.device, dir);
     const task = ledger.held({ device: req.device, placeId: place?.id ?? null });
+    if (req.scope) {
+      res.json(agentHeld(req.scope, { place, task }));
+      return;
+    }
     res.json({ task, place: place ? { id: place.id, name: place.name, profile: place.profile } : null });
   });
   // What an agent is handed when a conversation starts in dir (the session-start hook): the
@@ -2043,7 +2064,12 @@ function apiRouter(ledger, limit, secretaryRuns = () => false, home = null, publ
       else throw err;
     }
   };
-  router.post('/origin/bind', json, (req, res) => send(res, () => ledger.origin.bind({ task_id: req.body?.task_id, session_id: req.body?.session_id, cwd: req.body?.cwd }, writerOf(req))));
+  router.post('/origin/bind', json, (req, res) => send(res, () => {
+    if (req.scope && !writesProfile(req.scope, ledger.get(String(req.body?.task_id ?? ''))?.profile ?? null)) {
+      throw new LedgerError([`タスク ${req.body?.task_id} がありません`]);
+    }
+    return ledger.origin.bind({ task_id: req.body?.task_id, session_id: req.body?.session_id, cwd: req.body?.cwd }, writerOf(req));
+  }));
   router.post('/origin/bind-by-hand', json, (req, res) => send(res, () => ledger.origin.bindByHand({
     task_id: req.body?.task_id, session_id: req.body?.session_id, cwd: req.body?.cwd, force: req.body?.force === true,
   }, writerOf(req))));

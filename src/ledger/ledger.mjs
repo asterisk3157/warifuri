@@ -21,7 +21,7 @@ import { oauthStore } from './oauth.mjs';
 import { peopleStore } from './people.mjs';
 import { originStore } from './origin.mjs';
 import { githubStore } from './github.mjs';
-import { normalizeScope, parseScope } from './scope.mjs';
+import { normalizeScope, parseScope, isGuestScope } from './scope.mjs';
 import {
   STATES,
   CLOSED_STATES,
@@ -884,8 +884,8 @@ export function openLedger(path, options = {}) {
     });
   }
 
-  // Whether a device is a guest (has a scope): an AI outside.
-  const isGuest = (device) => Boolean(device && deviceScope(device));
+  // Whether a device is a guest: an AI outside. (An agent with a scope is not one.)
+  const isGuest = (device) => Boolean(device && isGuestScope(deviceScope(device)));
   // Whether the task was made by an AI outside: its first record was written by a guest. Unlike
   // unverified, this stays after the person says OK, so its title is never told as if it were
   // the person's words.
@@ -901,11 +901,12 @@ export function openLedger(path, options = {}) {
   // an AI outside made); no text an AI outside wrote, no address. The answers from tasks'
   // conversations are only counted: they are decided on the Web screens. sessionId: the
   // conversation; a check it was told of already is left out, and the rest is kept as told.
-  function checkNotices({ device, placeId, sessionId = null, limit = 5 }) {
+  // keep: only the tasks it lets through (what the device may see).
+  function checkNotices({ device, placeId, sessionId = null, limit = 5, keep = () => true }) {
     const open = listChecks().filter((c) => c.task_id && ['closed', 'pr', 'draft', 'origin'].includes(c.kind));
     const here = open.filter((c) => {
       const t = getTaskRow(c.task_id);
-      if (!t) return false;
+      if (!t || !keep(t)) return false;
       if (t.place_id === placeId) return true;
       // A task with no place of its own (or another one) is told where the conversation bound to it worked.
       return all('SELECT cwd FROM task_sessions WHERE task_id = ? AND device = ?', t.id, device).some((b) => b.cwd && placeFor(device, b.cwd)?.id === placeId);
@@ -1587,6 +1588,7 @@ export function openLedger(path, options = {}) {
   // in 1–2 lines (what could be used, or why not), kept with it. Who rated it is kept too (the
   // device, or the actor for the Web screen). The task is not changed; the rating is in the
   // task's records.
+  const prepTask = (prepId) => (Number.isInteger(prepId) ? (one('SELECT task_id FROM preps WHERE id = ?', prepId)?.task_id ?? null) : null);
   function ratePrep(prepId, rating, { note } = {}, opts) {
     const w = requireWriter(opts);
     const row = Number.isInteger(prepId) ? one('SELECT * FROM preps WHERE id = ?', prepId) : null;
@@ -1696,7 +1698,7 @@ export function openLedger(path, options = {}) {
       const ms = Date.parse(v);
       return Number.isNaN(ms) ? null : Math.floor((ms - nowMs) / DAY_MS);
     };
-    const quietSet = new Set([...quiet.filter(Boolean), ...all('SELECT name FROM devices WHERE scope IS NOT NULL').map((r) => r.name)]);
+    const quietSet = new Set([...quiet.filter(Boolean), ...all('SELECT name FROM devices WHERE scope IS NOT NULL').map((r) => r.name).filter(isGuest)]);
     const closed = CLOSED_STATES.map(() => '?').join(', ');
     const holding = new Map(all(
       `SELECT b.before_id AS id, count(*) AS n FROM blocks b JOIN tasks a ON a.id = b.after_id WHERE a.state NOT IN (${closed}) GROUP BY b.before_id`,
@@ -2713,7 +2715,8 @@ export function openLedger(path, options = {}) {
   }
 
   // Goals and tasks whose title contains `text` (LIKE; case is ignored for ASCII letters).
-  function search(text, { limit = 20 } = {}) {
+  // keep: only the rows it lets through, chosen before limit.
+  function search(text, { limit = 20, keep = null } = {}) {
     const pattern = `%${String(text ?? '').replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
     return all(
       "SELECT 'goal' AS kind, id, title, state, due, review, updated_at FROM goals WHERE title LIKE ? ESCAPE '\\' " +
@@ -2721,8 +2724,8 @@ export function openLedger(path, options = {}) {
         'ORDER BY updated_at DESC, id LIMIT ?',
       pattern,
       pattern,
-      limit,
-    ).map(present);
+      keep ? -1 : limit,
+    ).filter((r) => !keep || keep(r)).slice(0, limit).map(present);
   }
 
   // A goal's flow as Mermaid text (flow.mjs), or null when there is no such goal. Discarded
@@ -3081,6 +3084,7 @@ export function openLedger(path, options = {}) {
     writePrep,
     preps,
     ratePrep,
+    prepTask,
     prepsToday,
     prepCandidates,
     getThread,

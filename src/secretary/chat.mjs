@@ -105,7 +105,16 @@ export function requestBody(r) {
     const out = [`${r.from}(外の AI)からの依頼: ${r.text}`, `返事は、そのまま外の AI に渡ります。${hidden}予定を入れる・動かす前は、本人に確かめます。`];
     return [...out, ...requestDetails(r)].join('\n');
   }
-  const out = [`${r.from} のエージェントからの依頼: ${r.text}`, ...requestDetails(r)];
+  const out = [`${r.from} のエージェントからの依頼: ${r.text}`];
+  // An agent some profiles are kept from: the reply goes back to it as it is.
+  if (r.unseen) {
+    const which = [
+      ...(r.unseen.hide?.length ? [`プロフィール ${r.unseen.hide.join('、')}`] : []),
+      ...(r.unseen.only ? [`${r.unseen.only.join('、')} 以外のプロフィール`] : []),
+    ].join('と、');
+    out.push(`返事は、そのまま ${r.from} に渡ります。${r.from} には、${which}を見せていません。そのタスクと予定の題、人、ナレッジは、返事に書きません。プロフィールの分からないものも書きません。`);
+  }
+  out.push(...requestDetails(r));
   return out.join('\n');
 }
 

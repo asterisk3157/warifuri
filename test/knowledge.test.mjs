@@ -353,7 +353,7 @@ test('rename_profile moves the folder and every use of the name; delete_profile 
 
   // A profile with something left is not deleted; what is left is named.
   const left = (await call('delete_profile', { profile: 'ゼミ', by_person: true })).text;
-  for (const re of [/まだ中身がある/, /ゴールが 1 件/, /作業フォルダが 1 件/, /人が 1 件/, /週の型の枠が 1 件/, /外の AI の範囲/, /knowledge\.md/]) assert.match(left, re);
+  for (const re of [/まだ中身がある/, /ゴールが 1 件/, /作業フォルダが 1 件/, /人が 1 件/, /週の型の枠が 1 件/, /デバイスの範囲/, /knowledge\.md/]) assert.match(left, re);
   assert.equal(fs.existsSync(profileDir(home, 'ゼミ')), true);
   assert.match((await call('delete_profile', { profile: '仕事' })).text, /本人が決めます/);
 
