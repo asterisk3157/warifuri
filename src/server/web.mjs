@@ -35,7 +35,7 @@ import { paths as secretaryPaths } from '../secretary/secretary.mjs';
 import { listBackups } from '../ledger/backup.mjs';
 import { calendarSvg } from '../calendar/image.mjs';
 import { readSettings, writeSettings, weekBands } from '../ledger/settings.mjs';
-import { readNetwork, writeNetwork, changeNetwork, readPlaces, writePlaces } from '../ledger/network.mjs';
+import { readNetwork } from '../ledger/network.mjs';
 import { fetchDetail } from '../monitor/detail.mjs';
 import { localMachine, secretaryJobs } from '../monitor/local.mjs';
 import { profileDir, profileName, readContext, readProfileDefaults, profileFolders, PROFILES_DIR } from '../knowledge/profiles.mjs';
@@ -449,8 +449,6 @@ export function createWeb({
   const messageJson = express.json({ limit: '32kb', strict: true });
   // The settings of the 秘書 of the knowledge screen: up to 50 rules of 200 characters, and the places and the week.
   const rulesJson = express.json({ limit: '96kb', strict: true });
-  // The map of the home network: up to 100 boxes, with a note of 200 characters each, and 200 lines.
-  const networkJson = express.json({ limit: '192kb', strict: true });
 
   // The one-time login. The page reads the token after the #, posts it here and goes on to the
   // calendar, so that the next request is same-site and the Strict cookie goes.
@@ -837,33 +835,9 @@ export function createWeb({
     return res.json({ configured: true, detail });
   });
 
-  // 構成図: the map of the home network (src/ledger/network.mjs), read, and written by the person:
-  // { change } for one node and its lines, or { map: { nodes, links } | null, version } for the whole.
-  api.get('/server/network', (req, res) => res.json({ ...readNetwork(ledger), places: readPlaces(ledger) }));
-  // Where the person put the boxes: { view: 'wide' | 'narrow', places: { form, at } | null }.
-  api.post('/server/network/places', sameOrigin, networkJson, (req, res) => {
-    if (!exact(req.body, ['view', 'places']) || req.body.places === undefined) {
-      res.status(400).json({ error: 'refused', problems: ['送る形は { "view": "wide" か "narrow", "places": { ... } か null } です'] });
-      return;
-    }
-    try {
-      res.json({ places: writePlaces(ledger, req.body.view, req.body.places, WEB) });
-    } catch (err) {
-      refused(res, err);
-    }
-  });
-  api.post('/server/network', sameOrigin, networkJson, (req, res) => {
-    const change = req.body?.change;
-    if (change === undefined ? !exact(req.body, ['map', 'version']) || req.body.map === undefined : !exact(req.body, ['change'])) {
-      res.status(400).json({ error: 'refused', problems: ['送る形は { "change": { ... } } か { "map": { "nodes": [...], "links": [...] }, "version": 読んだときの番号 } です'] });
-      return;
-    }
-    try {
-      res.json(change === undefined ? writeNetwork(ledger, req.body.map, { version: req.body.version }, WEB) : changeNetwork(ledger, change, WEB));
-    } catch (err) {
-      refused(res, err);
-    }
-  });
+  // 構成図: the map of the home network (src/ledger/network.mjs), read only: agents change it with
+  // the network tool.
+  api.get('/server/network', (req, res) => res.json(readNetwork(ledger)));
 
   api.get('/server', async (req, res) => {
     const devices = devicesWithHolds();

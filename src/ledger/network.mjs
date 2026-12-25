@@ -175,36 +175,3 @@ export function changeNetwork(ledger, change, writer) {
   ledger.setSettings(SECTION, { map: JSON.stringify(checked) }, writer);
   return readNetwork(ledger);
 }
-
-// Where the person put the boxes on the screen, apart from the map (section 'network_places'): it
-// is how the map looks, not what the network is, so agents neither see nor write it, and the map's
-// version stays. One for a wide screen and one for a phone:
-//   { form: 'tile' | 'row', at: { id: [x, y, columns] } }, or null while the places are automatic.
-const PLACES = 'network_places';
-export const PLACE_VIEWS = ['wide', 'narrow'];
-const PLACE_MAX = 20000;
-
-export function readPlaces(ledger) {
-  const raw = ledger.getSettings(PLACES);
-  return Object.fromEntries(PLACE_VIEWS.map((v) => [v, raw[v] === undefined ? null : JSON.parse(raw[v])]));
-}
-
-// Writes the places of one view (null: automatic again). Only the boxes of the map are kept.
-export function writePlaces(ledger, view, places, writer) {
-  if (!PLACE_VIEWS.includes(view)) throw new LedgerError([`view は ${PLACE_VIEWS.join('、')} のどれかです`]);
-  let kept = null;
-  if (places !== null) {
-    if (!isObject(places) || !['tile', 'row'].includes(places.form) || !isObject(places.at)) throw new LedgerError(['配置は { "form": "tile" か "row", "at": { id: [x, y, 列の数] } } の形です']);
-    const boxes = (readNetwork(ledger).map?.nodes ?? []).filter((n) => n.on === undefined);
-    const at = {};
-    for (const { id } of boxes) {
-      if (!Object.hasOwn(places.at, id)) continue;
-      const p = places.at[id];
-      if (!Array.isArray(p) || p.length !== 3 || !p.every((v) => Number.isInteger(v) && v >= 0 && v <= PLACE_MAX) || p[2] > 8) throw new LedgerError([`${id} の配置は [x, y, 列の数] の整数です`]);
-      at[id] = p;
-    }
-    kept = JSON.stringify({ form: places.form, at });
-  }
-  ledger.setSettings(PLACES, { [view]: kept }, writer);
-  return readPlaces(ledger);
-}

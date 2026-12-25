@@ -1,15 +1,15 @@
 // 構成図: the map of the home network (src/ledger/network.mjs), its layout and the marks of what
-// runs (src/web/netmap.js), and the ways to read and change it: the network tool and the Web
-// screen. Every name and address here is made up.
+// runs (src/web/netmap.js), and the network tool that reads and changes it; the
+// Web screen only reads it. Every name and address here is made up.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { openLedger, LedgerError } from '../src/ledger/ledger.mjs';
-import { readNetwork, writeNetwork, changeNetwork, checkNetwork, readPlaces, writePlaces } from '../src/ledger/network.mjs';
-import { changeOf, draftOf, layoutNetwork, networkStates, newId, notDrawn, placesOf, settle } from '../src/web/netmap.js';
-import { U, elbow, labelAt, pointsOf } from '../src/web/netroute.js';
+import { readNetwork, writeNetwork, changeNetwork, checkNetwork } from '../src/ledger/network.mjs';
+import { layoutNetwork, networkStates, notDrawn } from '../src/web/netmap.js';
+import { elbow, labelAt, pointsOf } from '../src/web/netroute.js';
 import { createServer } from '../src/server/mcp.mjs';
 
 const AGENT = { actor: 'device-key', device: 'laptop' };
@@ -177,64 +177,12 @@ test('layout: the lines of a tree never meet, in either form, and no line goes t
   assert.equal(layoutNetwork({ nodes: HOME.nodes.slice(1), links: [] }).boxes.length, 5);
 });
 
-test('layout: boxes the person moved stay where they are, the lines go around, and a new one finds room', () => {
-  const auto = layoutNetwork(HOME);
-  const saved = placesOf(auto);
-  assert.deepEqual(saved.at.net, [...['x', 'y'].map((k) => auto.boxes.find((b) => b.id === 'net')[k]), 0]);
-  saved.at.router = [400, 480, 0];
-  saved.at.gone = [0, 0, 0];
-  const out = layoutNetwork(HOME, { saved });
-  const at = (o, id) => { const b = o.boxes.find((x) => x.id === id); return [b.x, b.y]; };
-  assert.deepEqual(at(out, 'router'), [400, 480]);
-  assert.deepEqual(at(out, 'net'), at(auto, 'net'));
-  apart(out.boxes);
-  clear(out);
-  // The cam is not placed yet; box-a got so many guests that it would reach over what is below.
-  const grown = { ...HOME, nodes: [...HOME.nodes, { id: 'cam', name: 'cam', kind: 'device' }, ...Array.from({ length: 9 }, (_, i) => ({ id: `v${i}`, name: 'v', kind: 'vm', on: 'box-a' }))] };
-  const later = layoutNetwork(grown, { saved });
-  assert.equal(later.boxes.length, auto.boxes.length + 1);
-  apart(later.boxes);
-  clear(later);
-  assert.ok(later.boxes.every((b) => b.x % U === 0 && b.y % U === 0));
-});
-
-test('layout: a moved list on a phone is no wider than the room', () => {
-  const opts = { avail: 356, phone: true };
-  const saved = placesOf(layoutNetwork(HOME, opts));
-  for (const [id, p] of Object.entries(saved.at)) saved.at[id] = [layoutNetwork(HOME, opts).boxes.find((b) => b.id === id).w > 200 ? 136 : 160, p[1], p[2]];
-  const out = layoutNetwork(HOME, { ...opts, saved });
-  assert.ok(out.width <= opts.avail, String(out.width));
-  apart(out.boxes);
-  clear(out);
-});
-
-test('settle: the nearest free place inside the width; elbow and labelAt', () => {
-  const other = { id: 'o', x: 96, y: 96, w: 112, h: 96 };
-  const box = { id: 'b', w: 112, h: 96 };
-  assert.deepEqual(settle({ ...box, x: 403, y: 300 }, [other], 800), { x: 400, y: 304 });
-  const off = settle({ ...box, x: 100, y: 180 }, [other], 800);
-  assert.deepEqual(off, { x: 104, y: 208 });
-  assert.equal(settle({ ...box, x: 900, y: 0 }, [], 800).x, 800 - U - 112);
+test('elbow and labelAt', () => {
   assert.equal(elbow({ x: 0, y: 0, w: 100, h: 40 }, { x: 200, y: 100, w: 100, h: 40 }), 'M50 40V70H250V100');
   assert.deepEqual([labelAt('M0 0V20H200V30', 64).x, labelAt('M0 0V20H200V30', 64).y], [100, 20]);
   // Off a box that lies on the middle, and beside the line where another runs close by.
   assert.ok(Math.abs(labelAt('M0 0V20H200V30', 40, [{ x: 80, y: 0, w: 40, h: 40 }]).x - 100) > 40);
   assert.deepEqual(labelAt('M100 0V80', 50, [], ['M84 0V80']), { x: 106, y: 40, start: true });
-});
-
-test('places: kept for each screen apart from the map, only for its boxes, and null makes them automatic', (t) => {
-  const L = fresh(t);
-  writeNetwork(L, HOME, { version: 0 }, AGENT);
-  const before = readNetwork(L);
-  assert.deepEqual(readPlaces(L), { wide: null, narrow: null });
-  const at = { net: [8, 16, 0], 'box-a': [8, 200, 2] };
-  assert.deepEqual(writePlaces(L, 'wide', { form: 'tile', at: { ...at, photos: [0, 0, 0], none: [0, 0, 0] } }, AGENT), { wide: { form: 'tile', at }, narrow: null });
-  // The map and its version stay as they were.
-  assert.deepEqual(readNetwork(L), before);
-  for (const [view, places] of [['tall', null], ['wide', { form: 'x', at: {} }], ['wide', { form: 'tile', at: { net: [1.5, 0, 0] } }], ['wide', { form: 'tile', at: { net: [-8, 0, 0] } }], ['wide', { form: 'tile', at: { net: [8, 8] } }]]) {
-    assert.throws(() => writePlaces(L, view, places, AGENT), LedgerError);
-  }
-  assert.deepEqual(writePlaces(L, 'wide', null, AGENT), { wide: null, narrow: null });
 });
 
 test('the marks: a guest by name or number on its machine, a machine that is listed, unknown otherwise', () => {
@@ -248,7 +196,7 @@ test('the marks: a guest by name or number on its machine, a machine that is lis
   for (const none of [null, { error: 'x' }]) assert.deepEqual(new Set(Object.values(networkStates(HOME.nodes, none))), new Set(['unknown']));
 });
 
-test('the network tool and the Web screen read and change the same map', async (t) => {
+test('the network tool changes the map, and the Web screen shows the same one and cannot change it', async (t) => {
   const ledger = openLedger(':memory:');
   const { key } = ledger.issueKey('laptop', { actor: 'human' });
   const server = createServer({ ledger });
@@ -267,44 +215,24 @@ test('the network tool and the Web screen read and change the same map', async (
     return res.isError ? { refused: res.content[0].text } : JSON.parse(res.content[0].text);
   };
   const web = async () => (await fetch(`${base}/web/api/server/network`)).json();
-  const post = (body, headers = {}) => fetch(`${base}/web/api/server/network`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: base, ...headers }, body: JSON.stringify(body) });
+  const post = (path, body) => fetch(`${base}/web/api/server/${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: base }, body: JSON.stringify(body) });
 
   assert.deepEqual(await call(), { map: null, version: 0, updated_at: null });
   const wrote = await call({ map: HOME, version: 0 });
   assert.deepEqual(wrote.map, HOME);
-  assert.deepEqual(await web(), { ...wrote, places: { wide: null, narrow: null } });
+  assert.deepEqual(await web(), wrote);
 
   // One VM more, without the version and without the rest of the map.
   const added = await call({ change: { set_nodes: [{ id: 'mail', name: 'mail', kind: 'vm', on: 'box-b' }] } });
   assert.deepEqual(added.map, { ...HOME, nodes: [...HOME.nodes, { id: 'mail', name: 'mail', kind: 'vm', on: 'box-b' }] });
   assert.match((await call({ change: { set_nodes: [] }, map: HOME })).refused, /どちらか1つ/);
-  wrote.version = added.version;
-
-  const smaller = { nodes: HOME.nodes.slice(0, 2), links: [] };
-  assert.equal((await post({ map: smaller, version: wrote.version }, { Origin: 'https://evil.example' })).status, 403);
-  assert.equal((await post({ version: wrote.version })).status, 400);
-  assert.equal((await post({ map: smaller, version: wrote.version })).status, 200);
-  assert.equal(ledger.records('network').at(-1).actor, 'web');
+  assert.deepEqual(await web(), added);
   assert.match((await call({ map: HOME, version: wrote.version })).refused, /読み直してから/);
-  const late = await post({ map: HOME, version: wrote.version });
-  assert.equal(late.status, 400);
-  assert.match((await late.json()).problems[0], /読み直してから/);
-  assert.deepEqual((await call()).map, smaller);
 
-  // The form of the screen sends only what it changes.
-  const formed = await post({ change: { set_nodes: [{ id: 'cam', name: 'cam', kind: 'device' }] } });
-  assert.deepEqual((await formed.json()).map.nodes.map((n) => n.id), ['net', 'router', 'cam']);
-  assert.equal(ledger.records('network').at(-1).actor, 'web');
-  assert.equal((await post({ change: { remove_nodes: ['cam'] } }, { Origin: 'https://evil.example' })).status, 403);
-  for (const body of [{ change: { remove_nodes: ['cam'] }, map: null }, { change: null }, { change: { remove_nodes: ['none'] } }]) assert.equal((await post(body)).status, 400, JSON.stringify(body));
-  // Where the boxes stand: written by the screen, and not told to agents.
-  const place = (body, headers = {}) => fetch(`${base}/web/api/server/network/places`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: base, ...headers }, body: JSON.stringify(body) });
-  const places = { form: 'row', at: { net: [16, 16, 0] } };
-  assert.equal((await place({ view: 'narrow', places }, { Origin: 'https://evil.example' })).status, 403);
-  for (const body of [{ view: 'narrow' }, { view: 'x', places }, { places }]) assert.equal((await place(body)).status, 400);
-  assert.deepEqual(await (await place({ view: 'narrow', places })).json(), { places: { wide: null, narrow: places } });
-  assert.deepEqual((await web()).places.narrow, places);
-  assert.equal((await call()).places, undefined);
+  for (const [path, body] of [['network', { map: null, version: added.version }], ['network', { change: { remove_nodes: ['mail'] } }], ['network/places', { view: 'wide', places: null }]]) {
+    assert.equal((await post(path, body)).status, 404, path);
+  }
+  assert.deepEqual(await call(), added);
   for (const f of ['/web/netmap.js', '/web/netroute.js', '/web/net-icons.js', '/web/pages/server-network.js']) assert.equal((await fetch(`${base}${f}`)).status, 200, f);
 });
 
@@ -353,41 +281,4 @@ test('not drawn: what the monitoring sees and no node stands for', () => {
   };
   assert.deepEqual(notDrawn(HOME.nodes, detail), { machines: ['box-c'], guests: [{ host: 'box-a', name: 'web' }, { host: 'box-b', name: 'photos' }] });
   assert.deepEqual(notDrawn(HOME.nodes, null), { machines: [], guests: [] });
-});
-
-test('the form: a node opened and saved untouched changes nothing, and only what differs is sent', (t) => {
-  const L = fresh(t);
-  const map = writeNetwork(L, HOME, { version: 0 }, AGENT).map;
-  for (const n of map.nodes) assert.equal(changeOf(map, n.id, draftOf(map, n.id)).change, null, n.id);
-
-  const d = draftOf(map, 'router');
-  assert.deepEqual(d.lines.map((l) => l.other), ['net', 'hub', 'box-b']);
-  d.address = ' ';
-  d.note = ' 居間 ';
-  d.lines[0].label = '10 Gbps'; // the line is kept from the router to the net
-  d.lines[1].kind = 'wireless'; // another kind is another line, in place of the one there
-  d.lines[2].other = 'phone';
-  d.lines.push({ other: '', kind: 'wired', label: 'x' }); // not chosen: left out
-  const out = changeOf(map, 'router', d);
-  assert.deepEqual(out.change.set_nodes, [{ id: 'router', address: null, note: '居間' }]);
-  const after = changeNetwork(L, out.change, AGENT).map;
-  assert.deepEqual(after.nodes[1], { id: 'router', name: 'ルーター', kind: 'router', note: '居間' });
-  assert.deepEqual(after.links, [
-    { from: 'router', to: 'net', kind: 'wired', label: '10 Gbps' }, { from: 'hub', to: 'box-a', kind: 'wired' }, { from: 'phone', to: 'photos', kind: 'tunnel', label: 'VPN' },
-    { from: 'router', to: 'hub', kind: 'wireless', label: '1 Gbps' }, { from: 'router', to: 'phone', kind: 'wired' },
-  ]);
-});
-
-test('the form: a new node gets an id of its own, also as the first of the map', (t) => {
-  const L = fresh(t);
-  const first = changeOf(null, null, { ...draftOf(null, null), name: 'ルーター', kind: 'router' });
-  assert.equal(first.id, 'router');
-  const { map } = changeNetwork(L, first.change, AGENT);
-  const second = changeOf(map, null, { ...draftOf(map, null), name: 'My NAS', kind: 'server', lines: [{ other: 'router', kind: 'wired', label: '' }] });
-  assert.deepEqual(changeNetwork(L, second.change, AGENT).map.links, [{ from: 'my-nas', to: 'router', kind: 'wired' }]);
-  assert.deepEqual([newId('ルーター', 'router', map.nodes), newId('---', 'vm', []), newId('x'.repeat(50), 'vm', []).length], ['router-2', 'vm', 28]);
-
-  const draft = { ...draftOf(map, null), lines: [{ other: 'router', kind: 'wired', label: '' }, { other: 'router', kind: 'wired', label: 'a' }] };
-  assert.equal(changeOf(map, null, draft).problems.length, 2); // no name, and a line twice
-  assert.match(changeOf(map, null, { ...draft, name: 'a' }).problems[0], /2つあります/);
 });

@@ -6,7 +6,7 @@
 // it does not (a phone, a small window), it is drawn as an indented list of blocks, the line
 // running down the left. What runs on a machine stands inside its frame, and a line to one of them
 // is drawn to the frame. The lines that are no part of the tree (a loop, a tunnel) are led around
-// the boxes (netroute.js), and so are all of them once the person has moved boxes.
+// the boxes (netroute.js).
 
 import { U, elbow, labelAt, router } from './netroute.js';
 
@@ -60,10 +60,10 @@ function treeOf({ nodes, links }) {
 // A box: a frame of so many columns when something runs on it, or else a tile (icon over name) or a
 // row (icon beside name).
 function shape(id, list, form, cols, room = BLOCK) {
-  if (!list.length) return { id, w: form === 'tile' ? TILE : Math.min(BLOCK, room), h: form === 'tile' ? TALL : HEAD, cols: 0, items: [] };
+  if (!list.length) return { id, w: form === 'tile' ? TILE : Math.min(BLOCK, room), h: form === 'tile' ? TALL : HEAD, items: [] };
   const c = Math.max(1, Math.min(cols, list.length));
   return {
-    id, w: Math.max(c * CELL + PAD * 2, 176), h: HEAD + Math.ceil(list.length / c) * CELL + PAD, cols: c,
+    id, w: Math.max(c * CELL + PAD * 2, 176), h: HEAD + Math.ceil(list.length / c) * CELL + PAD,
     items: list.map((n, k) => ({ id: n.id, x: PAD + (k % c) * CELL, y: HEAD + Math.floor(k / c) * CELL })),
   };
 }
@@ -162,45 +162,11 @@ function rowsOf(tree, avail) {
   return { form: 'row', boxes, lines, width: avail, height: y + EDGE };
 }
 
-const hits = (a, b, gap) => a.x < b.x + b.w + gap && b.x < a.x + a.w + gap && a.y < b.y + b.h + gap && b.y < a.y + a.h + gap;
-
-// The place nearest to where a box is that keeps clear of the others, inside the width.
-export function settle(box, others, width) {
-  const free = (x, y) => x >= U && y >= U && x + box.w <= width - U && !others.some((o) => hits({ ...box, x, y }, o, U * 2));
-  const x0 = Math.max(U, Math.min(snap(box.x + U / 2), snap(width - U - box.w)));
-  const y0 = Math.max(U, snap(box.y + U / 2));
-  for (let r = 0; r <= 120; r += 1) {
-    const ring = [];
-    for (let k = -r; k <= r; k += 1) ring.push([k, -r], [k, r], [-r, k], [r, k]);
-    ring.sort((a, b) => a[0] ** 2 + a[1] ** 2 - b[0] ** 2 - b[1] ** 2);
-    const at = ring.find(([dx, dy]) => free(x0 + dx * U, y0 + dy * U));
-    if (at) return { x: x0 + at[0] * U, y: y0 + at[1] * U };
-  }
-  return { x: Math.max(U, Math.min(x0, U)), y: Math.max(U, ...others.map((o) => o.y + o.h + U * 2)) };
-}
-
-// The boxes where the person put them. One that has no place yet (new since then) starts from its
-// own place in the plain layout, and one that would lie on another moves off it.
-function movedOf(tree, plain, saved) {
-  const auto = new Map(plain.boxes.map((b) => [b.id, b]));
-  const width = Math.max(plain.width, ...Object.entries(saved.at).filter(([id]) => auto.has(id))
-    .map(([id, [x, , cols]]) => snap(x + shape(id, tree.items.get(id), saved.form, cols || COLS / 2).w + U)));
-  const known = (id) => Object.hasOwn(saved.at, id);
-  const boxes = [];
-  for (const id of [...auto.keys()].sort((a, b) => Number(known(b)) - Number(known(a)))) {
-    const [x, y, cols] = known(id) ? saved.at[id] : [auto.get(id).x, auto.get(id).y, auto.get(id).cols];
-    const b = { ...shape(id, tree.items.get(id), saved.form, cols || COLS / 2), x, y };
-    boxes.push({ ...b, ...settle(b, boxes, width) });
-  }
-  return { form: saved.form, boxes, lines: [], width, height: Math.max(0, ...boxes.map((b) => b.y + b.h)) + EDGE * 2 };
-}
-
-// { form: 'tile' | 'row', boxes: [{ id, x, y, w, h, cols, items: [{ id, x, y }] }],
+// { form: 'tile' | 'row', boxes: [{ id, x, y, w, h, items: [{ id, x, y }] }],
 //   lines: [{ from, to, kind, label, d, lx, ly, start? }], width, height }: an item's place is
 // from the corner of its box; lx, ly is the middle of the label, or its left end with start.
-// avail: the width there is. phone: the list, whatever fits. saved: where the person put the boxes
-// ({ form, at: { id: [x, y, cols] } }), or null.
-export function layoutNetwork(map, { avail = 960, phone = false, saved = null } = {}) {
+// avail: the width there is. phone: the list, whatever fits.
+export function layoutNetwork(map, { avail = 960, phone = false } = {}) {
   const room = snap(avail);
   const tree = treeOf(map);
   if (!tree.trees.length) return { form: 'tile', boxes: [], lines: [], width: 0, height: 0 };
@@ -211,11 +177,6 @@ export function layoutNetwork(map, { avail = 960, phone = false, saved = null } 
     out = null;
   }
   out ??= rowsOf(tree, room);
-  let left = tree.rest;
-  if (saved) {
-    out = movedOf(tree, out, saved);
-    left = [...[...tree.kids.values()].flat().map((k) => k.link), ...tree.rest];
-  }
   const box = new Map(out.boxes.map((b) => [b.id, b]));
   const way = router(out.boxes, out.width, out.height);
   const wide = (l) => l.label.length * 7 + 10;
@@ -226,7 +187,7 @@ export function layoutNetwork(map, { avail = 960, phone = false, saved = null } 
   }
   // The short ones first: they have the least choice.
   const long = (l) => Math.abs(box.get(l.a).x - box.get(l.b).x) + Math.abs(box.get(l.a).y - box.get(l.b).y);
-  [...left].sort((p, q) => long(p) - long(q)).forEach((l, i) => {
+  [...tree.rest].sort((p, q) => long(p) - long(q)).forEach((l, i) => {
     const d = (i < ROUTED ? way.route(box.get(l.a), box.get(l.b)) : null) ?? elbow(box.get(l.a), box.get(l.b));
     out.lines.push(lineOf(l, d));
   });
@@ -241,9 +202,6 @@ export function layoutNetwork(map, { avail = 960, phone = false, saved = null } 
   }
   return out;
 }
-
-// What is kept of a layout when the person moves boxes in it.
-export const placesOf = (out) => ({ form: out.form, at: Object.fromEntries(out.boxes.map((b) => [b.id, [b.x, b.y, b.cols]])) });
 
 // Whether each node runs, by its monitor name: { id: 'up' | 'down' | 'off' | 'unknown' }, only for the
 // nodes that have one. down: it is stopped but should always run (off: it need not). detail: what the monitoring told (src/monitor/detail.mjs), or null. A guest
@@ -278,50 +236,4 @@ export function notDrawn(nodes, detail) {
     machines: (detail?.machines ?? []).map((m) => m.host).filter((h) => !nodes.some((n) => !n.on && n.monitor === h)).sort(name),
     guests: (detail?.guests ?? []).filter((g) => !drawn(g)).map((g) => ({ host: g.host, name: g.name })).sort((a, b) => name(a.host, b.host) || name(a.name, b.name)),
   };
-}
-
-// The form of one node (server-network.js): what is typed, and the change that saves it.
-//
-// A draft is { kind, name, on, address, note, monitor, lines: [{ other, kind, label }] }, each text as
-// typed ('' for none); lines are the node's own, whichever end it is.
-export function draftOf(map, id) {
-  const n = map?.nodes.find((x) => x.id === id);
-  const lines = (map?.links ?? []).filter((l) => l.from === id || l.to === id)
-    .map((l) => ({ other: l.from === id ? l.to : l.from, kind: l.kind ?? 'wired', label: l.label ?? '' }));
-  return { kind: n?.kind ?? 'device', name: n?.name ?? '', on: n?.on ?? '', address: n?.address ?? '', note: n?.note ?? '', monitor: n?.monitor ?? '', lines: n ? lines : [] };
-}
-
-// An id for a new node: its name when that can be one, or else its kind, numbered when it is taken.
-export function newId(name, kind, nodes) {
-  const taken = new Set(nodes.map((n) => n.id));
-  const base = name.normalize('NFKC').toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 28).replace(/^-+|-+$/g, '') || kind;
-  if (!taken.has(base)) return base;
-  for (let i = 2; ; i += 1) if (!taken.has(`${base}-${i}`)) return `${base}-${i}`;
-}
-
-// { change } for the ledger (changeNetwork), with only what differs; change is null when nothing
-// does. Or { problems }. id: null for a new node.
-export function changeOf(map, id, draft) {
-  const before = draftOf(map, id);
-  const text = (v) => v.trim();
-  const problems = [];
-  if (!text(draft.name)) problems.push('名前を入力してください');
-  const lines = draft.lines.filter((l) => l.other);
-  const key = (l) => `${l.other} ${l.kind}`;
-  if (new Set(lines.map(key)).size < lines.length) problems.push('同じ接続先と種類の組み合わせが2つあります');
-  if (problems.length) return { problems };
-  const self = id ?? newId(draft.name, draft.kind, map?.nodes ?? []);
-  const fields = {};
-  for (const k of ['kind', 'name', 'on', 'address', 'note', 'monitor']) {
-    if (id === null ? text(draft[k]) : text(draft[k]) !== before[k]) fields[k] = text(draft[k]) || null;
-  }
-  const was = new Map(before.lines.map((l) => [key(l), l]));
-  const kept = new Set(lines.map(key));
-  const change = {
-    remove_links: before.lines.filter((l) => !kept.has(key(l))).map((l) => ({ from: self, to: l.other, kind: l.kind })),
-    set_nodes: Object.keys(fields).length ? [{ id: self, ...fields }] : [],
-    set_links: lines.filter((l) => was.get(key(l))?.label !== text(l.label)).map((l) => ({ from: self, to: l.other, kind: l.kind, label: text(l.label) || null })),
-  };
-  const used = Object.fromEntries(Object.entries(change).filter(([, v]) => v.length));
-  return { id: self, change: Object.keys(used).length ? used : null };
 }

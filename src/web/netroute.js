@@ -57,8 +57,8 @@ export function pointsOf(d) {
 
 const pathOf = (points) => points.map(([x, y], i) => (i === 0 ? `M${x} ${y}` : x === points[i - 1][0] ? `V${y}` : `H${x}`)).join('');
 
-// The plainest line between two boxes, whatever stands between them: while a box is being moved,
-// and when there is no way around.
+// The plainest line between two boxes, whatever stands between them: for when
+// there is no way around.
 export function elbow(a, b) {
   const [p, q] = a.y <= b.y ? [a, b] : [b, a];
   const px = p.x + p.w / 2;
