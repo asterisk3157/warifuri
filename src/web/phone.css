@@ -259,7 +259,8 @@
   .wf-set-list .wf-nav-sep { display: none; }
   .wf-set-main .wf-surface > .wf-place { padding-inline: 14px; }
   .wf-place-inner summary { padding: 12px 0; }
-  .wf-field input { min-height: 44px; }
+  .wf-field input, .wf-net-form select { min-height: 44px; }
+  .wf-net-json summary { padding: 12px 0; }
   .wf-swatches { flex-wrap: wrap; }
   .wf-swatch { width: 44px; height: 44px; }
 }

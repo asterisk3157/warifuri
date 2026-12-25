@@ -211,3 +211,49 @@ export function notDrawn(nodes, detail) {
     guests: (detail?.guests ?? []).filter((g) => !drawn(g)).map((g) => ({ host: g.host, name: g.name })).sort((a, b) => name(a.host, b.host) || name(a.name, b.name)),
   };
 }
+
+// The form of one node (server-network.js): what is typed, and the change that saves it.
+//
+// A draft is { kind, name, on, address, note, monitor, lines: [{ other, kind, label }] }, each text as
+// typed ('' for none); lines are the node's own, whichever end it is.
+export function draftOf(map, id) {
+  const n = map?.nodes.find((x) => x.id === id);
+  const lines = (map?.links ?? []).filter((l) => l.from === id || l.to === id)
+    .map((l) => ({ other: l.from === id ? l.to : l.from, kind: l.kind ?? 'wired', label: l.label ?? '' }));
+  return { kind: n?.kind ?? 'device', name: n?.name ?? '', on: n?.on ?? '', address: n?.address ?? '', note: n?.note ?? '', monitor: n?.monitor ?? '', lines: n ? lines : [] };
+}
+
+// An id for a new node: its name when that can be one, or else its kind, numbered when it is taken.
+export function newId(name, kind, nodes) {
+  const taken = new Set(nodes.map((n) => n.id));
+  const base = name.normalize('NFKC').toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 28).replace(/^-+|-+$/g, '') || kind;
+  if (!taken.has(base)) return base;
+  for (let i = 2; ; i += 1) if (!taken.has(`${base}-${i}`)) return `${base}-${i}`;
+}
+
+// { change } for the ledger (changeNetwork), with only what differs; change is null when nothing
+// does. Or { problems }. id: null for a new node.
+export function changeOf(map, id, draft) {
+  const before = draftOf(map, id);
+  const text = (v) => v.trim();
+  const problems = [];
+  if (!text(draft.name)) problems.push('名前を入力してください');
+  const lines = draft.lines.filter((l) => l.other);
+  const key = (l) => `${l.other} ${l.kind}`;
+  if (new Set(lines.map(key)).size < lines.length) problems.push('同じ接続先と種類の組み合わせが2つあります');
+  if (problems.length) return { problems };
+  const self = id ?? newId(draft.name, draft.kind, map?.nodes ?? []);
+  const fields = {};
+  for (const k of ['kind', 'name', 'on', 'address', 'note', 'monitor']) {
+    if (id === null ? text(draft[k]) : text(draft[k]) !== before[k]) fields[k] = text(draft[k]) || null;
+  }
+  const was = new Map(before.lines.map((l) => [key(l), l]));
+  const kept = new Set(lines.map(key));
+  const change = {
+    remove_links: before.lines.filter((l) => !kept.has(key(l))).map((l) => ({ from: self, to: l.other, kind: l.kind })),
+    set_nodes: Object.keys(fields).length ? [{ id: self, ...fields }] : [],
+    set_links: lines.filter((l) => was.get(key(l))?.label !== text(l.label)).map((l) => ({ from: self, to: l.other, kind: l.kind, label: text(l.label) || null })),
+  };
+  const used = Object.fromEntries(Object.entries(change).filter(([, v]) => v.length));
+  return { id: self, change: Object.keys(used).length ? used : null };
+}
