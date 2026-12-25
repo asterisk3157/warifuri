@@ -127,7 +127,8 @@ const GUARDS = {
       return item.kind === 'goal' ? goalShown(scope, item) : item;
     },
   },
-  // search is narrowed in the tool itself, before its limit.
+  // search is narrowed in the tool itself, before its limit; whose knowledge it reads, here.
+  search: { before: (ledger, scope, args, device) => (args.in === 'knowledge' && args.all_profiles !== true ? readNamed(ledger, scope, args, device) : null) },
   flow: { before: (ledger, scope, args) => (sees(scope, ledger.get(args.goal_id)) ? null : errorResult(`${args.goal_id} というゴールはありません`)) },
   places: {
     before: readNamed,

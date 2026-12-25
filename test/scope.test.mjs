@@ -136,6 +136,12 @@ test('scope: write [] leaves a read-only guest; profiles keeps out the others', 
   assert.equal((await call(muse, 'get', { id: ids.club })).res.isError, true);
   assert.equal((await call(muse, 'flow', { goal_id: ids.work })).res.isError, true);
   assert.match((await call(muse, 'board', { profile: '仕事' })).text, /見せていません/);
+  const all = await call(muse, 'search', { text: 'ナレッジ', in: 'knowledge', all_profiles: true });
+  assert.deepEqual([all.data.results.map((r) => r.profile), all.data.more], [['趣味'], 0]);
+  noSecret(all.data, 'search of knowledge');
+  for (const args of [{ profile: '仕事' }, { place: '/home/alex/office' }, {}]) {
+    assert.equal((await call(muse, 'search', { text: 'secret', in: 'knowledge', ...args })).res.isError, true, JSON.stringify(args));
+  }
   const { data: found } = await call(muse, 'search', { text: 'ゴール' });
   assert.deepEqual(found.results.map((r) => r.id), [ids.hobby]);
   const { data: day } = await call(muse, 'schedule', { from: '2026-11-16T00:00:00Z', to: '2026-11-17T00:00:00Z' });

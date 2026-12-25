@@ -251,7 +251,10 @@ const GUARDS = {
     },
   },
   search: {
-    after: (ledger, scope, out) => {
+    // With all_profiles, the tool itself leaves out the knowledge that is hidden.
+    before: (ledger, scope, args) => (args.in === 'knowledge' && args.all_profiles !== true ? needProfile(scope, args, 'search', 'knowledge') : null),
+    after: (ledger, scope, out, args) => {
+      if (args.in === 'knowledge') return out;
       const results = out.results.filter((r) => seesProfile(scope, profileOf(ledger, r.id)));
       return { value: { results }, text: results };
     },

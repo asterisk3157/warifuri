@@ -77,8 +77,8 @@ export function profileDir(home, name) {
   return dir;
 }
 
-// Up to MAX_FILE_BYTES of a file as text: { text, bytes, truncated }, or null when it is absent.
-function readCapped(file) {
+// Up to max bytes of a file as text: { text, bytes, truncated }, or null when it is absent.
+export function readCapped(file, max = MAX_FILE_BYTES) {
   let fd;
   try {
     fd = fs.openSync(file, 'r');
@@ -88,7 +88,7 @@ function readCapped(file) {
   }
   try {
     const { size } = fs.fstatSync(fd);
-    const buf = Buffer.alloc(Math.min(size, MAX_FILE_BYTES));
+    const buf = Buffer.alloc(Math.min(size, max));
     const read = fs.readSync(fd, buf, 0, buf.length, 0);
     let text = buf.subarray(0, read).toString('utf8');
     const truncated = size > read;
@@ -101,7 +101,7 @@ function readCapped(file) {
 
 // The regular files of a folder of the profile (hidden ones and links left out), in NFC and
 // sorted: { names, onDisk (NFC name → name on disk), more (names past MAX_LIST) }.
-function listFolder(dir) {
+export function listFolder(dir) {
   let entries;
   try {
     entries = fs.readdirSync(dir, { withFileTypes: true });
