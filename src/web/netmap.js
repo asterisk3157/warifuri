@@ -194,3 +194,20 @@ export function networkStates(nodes, detail) {
   }
   return out;
 }
+
+// What the monitoring sees and the map does not have: { machines: [host], guests: [{ host, name }] },
+// by name. A guest counts as drawn when a node has its name or number as monitor, on its machine
+// (or on one that says no monitor).
+export function notDrawn(nodes, detail) {
+  const by = new Map(nodes.map((n) => [n.id, n]));
+  const drawn = (g) => nodes.some((n) => {
+    if (n.monitor === undefined || (n.monitor !== g.name && n.monitor !== String(g.vmid ?? ''))) return false;
+    const host = by.get(n.on)?.monitor;
+    return host === undefined || host === g.host;
+  });
+  const name = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+  return {
+    machines: (detail?.machines ?? []).map((m) => m.host).filter((h) => !nodes.some((n) => !n.on && n.monitor === h)).sort(name),
+    guests: (detail?.guests ?? []).filter((g) => !drawn(g)).map((g) => ({ host: g.host, name: g.name })).sort((a, b) => name(a.host, b.host) || name(a.name, b.name)),
+  };
+}

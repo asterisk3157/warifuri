@@ -1,7 +1,7 @@
 // The map of the person's home network (構成図 of the server screen): the machines and network
 // devices with what runs on them, and the lines between them. It is data of the person, kept in
 // the ledger's settings table (section 'network', one JSON value) and never in the code. It is
-// replaced whole; each change is recorded as entity 'settings', so what was there before can be
+// replaced whole, or changed in part (changeNetwork); each change is recorded as entity 'settings', so what was there before can be
 // read back from the records.
 //
 //   { nodes: [{ id, name, kind, on?, address?, note?, monitor? }],
@@ -122,5 +122,56 @@ export function writeNetwork(ledger, map, { version } = {}, writer) {
     throw new LedgerError([`構成図は、読んだあとに変わっています。読み直してから書きます(いまの version は ${now.version})`]);
   }
   ledger.setSettings(SECTION, { map: checked === null ? null : JSON.stringify(checked) }, writer);
+  return readNetwork(ledger);
+}
+
+const CHANGE_KEYS = ['set_nodes', 'remove_nodes', 'set_links', 'remove_links'];
+const pairOf = (l) => JSON.stringify([l.from, l.to].map(String).sort());
+const kindOf = (l) => l.kind ?? 'wired';
+
+// Changes only what is named, so that adding one VM does not need the whole map read and sent
+// back; the rest stays as it is, so no version is asked for. In this order:
+//   remove_links: [{ from, to, kind? }]   without kind, every line between the two
+//   remove_nodes: [id]                    with the lines to it
+//   set_nodes: [{ id, … }]                a new node, or the fields given of the one there (null clears one)
+//   set_links: [{ from, to, kind?, label? }]   a new line, or the label of the one there
+// The map that comes out is checked whole, and nothing is written when any of it does not hold.
+export function changeNetwork(ledger, change, writer) {
+  if (!isObject(change)) throw new LedgerError([`change は { ${CHANGE_KEYS.join('、')} } の形です`]);
+  const problems = [];
+  unknownKeys(change, CHANGE_KEYS, 'change', problems);
+  const given = CHANGE_KEYS.filter((k) => change[k] !== undefined);
+  for (const k of given) if (!Array.isArray(change[k])) problems.push(`${k} は配列で書きます`);
+  if (!problems.length && !given.some((k) => change[k].length)) problems.push('変えるところがありません');
+  for (const k of given) {
+    if (k !== 'remove_nodes' && Array.isArray(change[k]) && !change[k].every(isObject)) problems.push(`${k} の中は { } の形で書きます`);
+  }
+  if (problems.length) throw new LedgerError(problems);
+
+  const now = readNetwork(ledger).map ?? { nodes: [], links: [] };
+  const nodes = new Map(now.nodes.map((n) => [n.id, n]));
+  let links = now.links;
+  for (const r of change.remove_links ?? []) {
+    const left = links.filter((l) => pairOf(l) !== pairOf(r) || (r.kind !== undefined && l.kind !== r.kind));
+    if (left.length === links.length) problems.push(`${r.from} と ${r.to} をつなぐ線はありません`);
+    links = left;
+  }
+  for (const id of change.remove_nodes ?? []) {
+    if (!nodes.delete(id)) problems.push(`${id} は構成図にありません`);
+    links = links.filter((l) => l.from !== id && l.to !== id);
+  }
+  const named = new Set();
+  for (const n of change.set_nodes ?? []) {
+    if (named.has(n.id)) problems.push(`set_nodes に ${n.id} が2回あります`);
+    named.add(n.id);
+    nodes.set(n.id, { ...nodes.get(n.id), ...n });
+  }
+  for (const l of change.set_links ?? []) {
+    const at = links.findIndex((x) => pairOf(x) === pairOf(l) && x.kind === kindOf(l));
+    links = at < 0 ? [...links, l] : links.map((x, i) => (i === at ? { ...x, ...l, from: x.from, to: x.to } : x));
+  }
+  if (problems.length) throw new LedgerError(problems);
+  const checked = checkNetwork({ nodes: [...nodes.values()], links });
+  ledger.setSettings(SECTION, { map: JSON.stringify(checked) }, writer);
   return readNetwork(ledger);
 }

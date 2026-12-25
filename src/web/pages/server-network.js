@@ -3,8 +3,8 @@
 // another instead, with the details in place. The map is the person's data, read
 // from the ledger; agents change it with the network tool.
 
-import { h, s, hhmm, md, phone } from '../ui.js';
-import { layoutNetwork, networkStates, stackNetwork } from '../netmap.js';
+import { h, s, hhmm, md, phone, askCard } from '../ui.js';
+import { layoutNetwork, networkStates, notDrawn, stackNetwork } from '../netmap.js';
 
 const KINDS = {
   internet: 'インターネット', router: 'ルーター', switch: 'スイッチ', wifi: 'Wi-Fi', server: 'サーバー', vm: 'VM', container: 'コンテナ',
@@ -155,17 +155,29 @@ function stacked(map, states, ctx) {
       b.items.length ? h('div', { class: 'wf-net-guests' }, ...b.items.flatMap((id) => row(id, 'wf-net-item'))) : null)))));
 }
 
+const ASK_FIRST = '自宅のネットワークの構成図を、warifuri の network で作ってください。実物か記録で確かめたものだけを書き、分からないところは聞いてください。';
+
+// What the monitoring sees and the map lacks, and the words that ask an agent to add it.
+function missing(nodes, detail) {
+  const { machines, guests } = notDrawn(nodes, detail);
+  if (!machines.length && !guests.length) return null;
+  const names = [...machines, ...guests.map((g) => `${g.name}（${g.host}）`)].join('、');
+  return h('div', { class: 'wf-net-new' }, h('p', {}, h('b', { text: '構成図にない機器' }), ` ${machines.length + guests.length}件`),
+    askCard(`warifuri の構成図に、次の機器を network の change で足してください。役割とつなぎ方は、実物か記録で確かめてください: ${names}`));
+}
+
 // The tab. network: { map, version, updated_at }; detail: what the monitoring told, or null.
 export function networkTab(network, detail, ctx) {
   if (view.editing) return form(ctx);
-  const edit = h('button', { type: 'button', class: 'wf-btn-line wf-btn-small', data: { key: 'net-edit' }, text: network.map ? '編集' : '構成図を作る', onclick: () => open(network, ctx) });
+  const edit = h('button', { type: 'button', class: 'wf-btn-line wf-btn-small', data: { key: 'net-edit' }, text: network.map ? '編集' : 'JSON で書く', onclick: () => open(network, ctx) });
   if (!network.map?.nodes.length) {
-    return h('section', { class: 'wf-surface wf-table' }, h('div', { class: 'wf-empty wf-net-empty' }, h('span', { text: '構成図はまだありません' }), edit));
+    return h('section', { class: 'wf-surface wf-table' }, h('div', { class: 'wf-empty wf-net-empty' }, h('span', { text: '構成図はまだありません' }), askCard(ASK_FIRST), edit));
   }
   const states = networkStates(network.map.nodes, detail);
   const at = network.updated_at ? new Date(network.updated_at) : null;
   return h('section', { class: 'wf-surface wf-net' },
     h('div', { class: 'wf-net-bar' }, h('span', { class: 'wf-muted', text: at ? `${md(at)} ${hhmm(at)} に変更` : '' }), edit),
+    missing(network.map.nodes, detail),
     phone() ? stacked(network.map, states, ctx) : h('div', { class: 'wf-net-body' }, drawing(network.map, states, ctx), details(network.map, states)));
 }
 

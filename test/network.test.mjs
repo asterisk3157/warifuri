@@ -7,8 +7,8 @@ import assert from 'node:assert/strict';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { openLedger, LedgerError } from '../src/ledger/ledger.mjs';
-import { readNetwork, writeNetwork, checkNetwork } from '../src/ledger/network.mjs';
-import { layoutNetwork, networkStates, stackNetwork } from '../src/web/netmap.js';
+import { readNetwork, writeNetwork, changeNetwork, checkNetwork } from '../src/ledger/network.mjs';
+import { layoutNetwork, networkStates, notDrawn, stackNetwork } from '../src/web/netmap.js';
 import { createServer } from '../src/server/mcp.mjs';
 
 const AGENT = { actor: 'device-key', device: 'laptop' };
@@ -201,6 +201,12 @@ test('the network tool and the Web screen read and change the same map', async (
   assert.deepEqual(wrote.map, HOME);
   assert.deepEqual(await web(), wrote);
 
+  // One VM more, without the version and without the rest of the map.
+  const added = await call({ change: { set_nodes: [{ id: 'mail', name: 'mail', kind: 'vm', on: 'box-b' }] } });
+  assert.deepEqual(added.map, { ...HOME, nodes: [...HOME.nodes, { id: 'mail', name: 'mail', kind: 'vm', on: 'box-b' }] });
+  assert.match((await call({ change: { set_nodes: [] }, map: HOME })).refused, /どちらか1つ/);
+  wrote.version = added.version;
+
   const smaller = { nodes: HOME.nodes.slice(0, 2), links: [] };
   assert.equal((await post({ map: smaller, version: wrote.version }, { Origin: 'https://evil.example' })).status, 403);
   assert.equal((await post({ version: wrote.version })).status, 400);
@@ -212,4 +218,51 @@ test('the network tool and the Web screen read and change the same map', async (
   assert.match((await late.json()).problems[0], /読み直してから/);
   assert.deepEqual((await call()).map, smaller);
   for (const f of ['/web/netmap.js', '/web/pages/server-network.js']) assert.equal((await fetch(`${base}${f}`)).status, 200, f);
+});
+
+test('change: only what is named changes, and it can make the first map', (t) => {
+  const L = fresh(t);
+  const first = changeNetwork(L, { set_nodes: [{ id: 'net', name: 'net', kind: 'internet' }, { id: 'r', name: 'r', kind: 'router' }], set_links: [{ from: 'net', to: 'r' }] }, AGENT);
+  assert.deepEqual(first.map.links, [{ from: 'net', to: 'r', kind: 'wired' }]);
+  writeNetwork(L, HOME, { version: first.version }, AGENT);
+
+  let map = changeNetwork(L, { set_nodes: [{ id: 'router', address: null, note: 'new' }], set_links: [{ from: 'hub', to: 'router', label: '10 Gbps' }] }, AGENT).map;
+  assert.deepEqual(map.nodes[1], { id: 'router', name: 'ルーター', kind: 'router', note: 'new' });
+  assert.deepEqual(map.nodes.map((n) => n.id), HOME.nodes.map((n) => n.id));
+  assert.equal(map.links.length, HOME.links.length);
+  assert.equal(map.links[1].label, '10 Gbps');
+
+  // A machine goes with its lines, and only with what runs on it.
+  const before = readNetwork(L);
+  assert.match(problems(() => changeNetwork(L, { remove_nodes: ['box-a'] }, AGENT))[0], /box-a は、nodes にありません/);
+  assert.deepEqual(readNetwork(L), before);
+  map = changeNetwork(L, { remove_nodes: ['box-a', 'photos', 'game'] }, AGENT).map;
+  assert.deepEqual(map.links.map((l) => [l.from, l.to]), [['router', 'net'], ['router', 'hub'], ['router', 'box-b']]);
+
+  // Another kind of line between the same two is another line.
+  changeNetwork(L, { set_links: [{ from: 'router', to: 'box-b', kind: 'tunnel' }] }, AGENT);
+  map = changeNetwork(L, { remove_links: [{ from: 'box-b', to: 'router', kind: 'wired' }] }, AGENT).map;
+  assert.deepEqual(map.links.filter((l) => l.to === 'box-b').map((l) => l.kind), ['tunnel']);
+});
+
+test('change: what does not hold is refused, and nothing is written', (t) => {
+  const L = fresh(t);
+  writeNetwork(L, HOME, { version: 0 }, AGENT);
+  const before = readNetwork(L);
+  for (const [change, why] of [
+    [null, /の形です/], [{}, /変えるところがありません/], [{ set_nodes: {} }, /配列/], [{ nodes: [] }, /nodes は書けません/], [{ set_links: ['x'] }, /\{ \} の形/],
+    [{ remove_nodes: ['zz'] }, /zz は構成図にありません/], [{ remove_links: [{ from: 'net', to: 'phone' }] }, /つなぐ線はありません/],
+    [{ set_nodes: [{ id: 'x', kind: 'pc' }] }, /name/], [{ set_nodes: [{ id: 'hub', name: 'a' }, { id: 'hub', name: 'b' }] }, /2回/],
+  ]) assert.match(problems(() => changeNetwork(L, change, AGENT)).join(), why);
+  assert.deepEqual(readNetwork(L), before);
+});
+
+test('not drawn: what the monitoring sees and no node stands for', () => {
+  const guest = (host, name, vmid) => ({ host, name, vmid, up: true });
+  const detail = {
+    machines: [{ host: 'box-c' }, { host: 'box-a' }],
+    guests: [guest('box-a', 'web', 110), guest('box-a', 'photos', 101), guest('box-a', 'game', 105), guest('box-b', 'photos', 201)],
+  };
+  assert.deepEqual(notDrawn(HOME.nodes, detail), { machines: ['box-c'], guests: [{ host: 'box-a', name: 'web' }, { host: 'box-b', name: 'photos' }] });
+  assert.deepEqual(notDrawn(HOME.nodes, null), { machines: [], guests: [] });
 });
