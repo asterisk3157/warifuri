@@ -906,6 +906,7 @@ button.wf-row:hover { background-color: rgba(58,130,190,.05); }
 .wf-notice a.wf-button:hover { background: var(--accent-hover); color: var(--on-accent); }
 
 @media (max-width: 760px) {
+  .wf-notice main { margin: 12vh 16px; }
   .wf-root { flex-direction: column; height: auto; min-height: 100vh; overflow: visible; }
   #wf-nav, #wf-nav.wf-nav-settings { flex: none; border-right: none; border-bottom: 1px solid var(--glass-line); }
   #wf-main { height: auto; }

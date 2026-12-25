@@ -108,7 +108,7 @@ test('open on this machine: pages and endpoints answer without a login', async (
     assert.match(res.headers.get('content-security-policy'), /script-src 'self'/);
     assert.match(await res.text(), /\/web\/app\.js/);
   }
-  for (const p of ['/web/app.js', '/web/app.css', '/web/ui.js', '/web/flow.js', '/web/pages/tasks.js', '/web/pages/secretary.js']) {
+  for (const p of ['/web/app.js', '/web/app.css', '/web/phone.css', '/web/ui.js', '/web/flow.js', '/web/pages/tasks.js', '/web/pages/secretary.js']) {
     assert.equal((await get(base, p)).status, 200, p);
   }
   assert.equal((await get(base, '/web/api/nothing')).status, 404);

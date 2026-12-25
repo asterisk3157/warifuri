@@ -34,6 +34,10 @@ function append(el, children) {
   }
 }
 
+// A phone, upright or on its side: the same condition as the rules of phone.css.
+export const PHONE = '(max-width: 760px), (orientation: landscape) and (max-height: 500px)';
+export const phone = () => window.matchMedia?.(PHONE).matches ?? false;
+
 // An SVG element; s('path', { d: '…' }).
 export function s(tag, attrs = {}, ...children) {
   const el = document.createElementNS(SVG_NS, tag);
@@ -73,6 +77,7 @@ const ICONS = {
   life: [['circle', { cx: 12, cy: 12, r: 4 }], ['path', { d: 'M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4' }]],
   folder: [['path', { d: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z' }]],
   apps: [['rect', { x: 3, y: 3, width: 7, height: 7, rx: 1.5 }], ['rect', { x: 14, y: 3, width: 7, height: 7, rx: 1.5 }], ['rect', { x: 3, y: 14, width: 7, height: 7, rx: 1.5 }], ['rect', { x: 14, y: 14, width: 7, height: 7, rx: 1.5 }]],
+  more: [['path', { d: 'M5 12h.01M12 12h.01M19 12h.01', 'stroke-width': 3 }]],
   after: [['path', { d: 'M7 4v8a4 4 0 0 0 4 4h8' }], ['path', { d: 'M15 12l4 4-4 4' }]],
 };
 

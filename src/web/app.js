@@ -2,7 +2,7 @@
 // reading every 30 seconds. Each screen (pages/*.js) gives { load(api), skeleton(ctx),
 // render(data, ctx), nav?(ctx), busy?(), refreshMs?() (when it wants to be read more often) }.
 
-import { h, icon, machinePicture, soonBadge, hhmm2, ago } from './ui.js';
+import { h, icon, machinePicture, soonBadge, hhmm2, ago, phone, PHONE } from './ui.js';
 import calendar from './pages/calendar.js';
 import tasks from './pages/tasks.js';
 import checks from './pages/checks.js';
@@ -71,15 +71,18 @@ function banner() {
 
 // The card at the foot of the sidebar: where warifuri runs (ローカルホスト or サーバー). It
 // opens the dialog of the host machine.
-function card() {
+function card(onclick = (e) => openAbout({ type: 'server' }, e.currentTarget)) {
   const a = state.about;
   const label = state.offline ? 'つながっていません' : (a?.label ?? 'ローカルホスト');
-  return h('button', { type: 'button', class: ['wf-card', state.offline && 'wf-offline'], title: 'このサーバーについて', onclick: (e) => openAbout({ type: 'server' }, e.currentTarget) },
+  return h('button', { type: 'button', class: ['wf-card', state.offline && 'wf-offline'], title: 'このサーバーについて', onclick },
     h('span', { class: 'wf-card-row wf-card-label' }, h('span', { class: 'wf-led-dot', 'aria-hidden': 'true' }), label));
 }
 
+// The screens with a tab of their own at the foot of a phone; the rest are under その他 there.
+const TABS = ['calendar', 'tasks', 'checks', 'secretary'];
+
 function navItem(key, label, iconName, badge = 0, badgeWhat = '新しい知らせ') {
-  return h('a', { class: 'wf-nav-item', href: `/${key}`, aria: { current: NAME === key ? 'page' : undefined } }, icon(iconName), h('span', { text: label }),
+  return h('a', { class: ['wf-nav-item', TABS.includes(key) && 'wf-tab'], href: `/${key}`, aria: { current: NAME === key ? 'page' : undefined } }, icon(iconName), h('span', { text: label }),
     badge ? h('span', { class: 'wf-nav-badge', 'aria-label': `${badgeWhat} ${badge}件`, text: badge > 99 ? '99+' : String(badge) }) : null);
 }
 
@@ -87,28 +90,36 @@ function soonItem(label, iconName) {
   return h('span', { class: 'wf-nav-item wf-disabled', 'aria-disabled': 'true' }, icon(iconName), h('span', { text: label }), soonBadge());
 }
 
+const calendarItem = () => navItem('calendar', 'カレンダー', 'calendar');
+const tasksItem = () => navItem('tasks', 'タスク', 'tasks');
+const checksItem = () => navItem('checks', '確認', 'checks', NAME === 'checks' ? 0 : state.about?.checks_open ?? 0, '確認待ち');
+const secretaryItem = () => navItem('secretary', '秘書', 'secretary', NAME === 'secretary' ? 0 : state.about?.secretary_unread ?? 0);
+const settingsItem = () => h('a', { class: 'wf-nav-item wf-nav-bottom', href: '/settings' }, icon('gear'), h('span', { text: '設定' }));
+// Only when cameras are set.
+const cameraItem = () => (state.about?.cameras || NAME === 'camera' ? navItem('camera', 'カメラ', 'camera') : null);
+// Only when the desk's window is set; otherwise it is still to come.
+const deskItem = () => (state.about?.desk || NAME === 'desk' ? navItem('desk', 'デスク', 'desk') : soonItem('デスク', 'desk'));
+
+// The last tab of a phone (phone.css shows it only there): the screens without a tab.
+const moreItem = () => h('button', {
+  type: 'button', class: 'wf-nav-item wf-tab wf-phone', data: { key: 'nav-more' }, aria: { current: TABS.includes(NAME) ? undefined : 'page', haspopup: 'dialog' },
+  onclick: (e) => openMore(e.currentTarget),
+}, icon('more'), h('span', { text: 'その他' }));
+
 function renderNav() {
   if (page.nav) {
     nav.className = 'wf-nav-settings';
-    nav.replaceChildren(...page.nav(ctx()), card());
+    // The tabs of a phone are here too; the list of the page is hidden there (phone.css).
+    const tabs = [calendarItem(), tasksItem(), checksItem(), secretaryItem()].filter(Boolean);
+    for (const t of tabs) t.classList.add('wf-phone');
+    nav.replaceChildren(...page.nav(ctx()), card(), ...tabs, moreItem());
     return;
   }
   nav.className = '';
   // An item that is not shown is null: left out, so that it is not written as text.
   nav.replaceChildren(...[
-    h('div', { class: 'wf-nav-gap' }),
-    navItem('calendar', 'カレンダー', 'calendar'),
-    navItem('tasks', 'タスク', 'tasks'),
-    navItem('checks', '確認', 'checks', NAME === 'checks' ? 0 : state.about?.checks_open ?? 0, '確認待ち'),
-    navItem('server', 'サーバー', 'server'),
-    navItem('secretary', '秘書', 'secretary', NAME === 'secretary' ? 0 : state.about?.secretary_unread ?? 0),
-    navItem('knowledge', 'ナレッジ', 'knowledge'),
-    // Only when cameras are set.
-    state.about?.cameras || NAME === 'camera' ? navItem('camera', 'カメラ', 'camera') : null,
-    // Only when the desk's window is set; otherwise it is still to come.
-    state.about?.desk || NAME === 'desk' ? navItem('desk', 'デスク', 'desk') : soonItem('デスク', 'desk'),
-    h('a', { class: 'wf-nav-item wf-nav-bottom', href: '/settings' }, icon('gear'), h('span', { text: '設定' })),
-    card(),
+    h('div', { class: 'wf-nav-gap' }), calendarItem(), tasksItem(), checksItem(), navItem('server', 'サーバー', 'server'), secretaryItem(),
+    navItem('knowledge', 'ナレッジ', 'knowledge'), cameraItem(), deskItem(), settingsItem(), card(), moreItem(),
   ].filter(Boolean));
 }
 
@@ -157,11 +168,7 @@ async function refresh() {
 function openAbout(what, opener) {
   const a = state.about;
   const where = a ? `${a.label} · ${a.url.replace(/^https?:\/\//, '')}` : '—';
-  const close = () => {
-    layer.replaceChildren();
-    document.removeEventListener('keydown', onKey, true);
-    opener?.focus?.();
-  };
+  const close = () => closeLayer(opener);
   const closeBtn = h('button', { type: 'button', class: 'wf-btn-line wf-btn-small', text: '閉じる', onclick: close });
   let body;
   if (what.type === 'device') {
@@ -186,6 +193,32 @@ function openAbout(what, opener) {
     ];
   }
   const dialog = h('div', { class: 'wf-dialog', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'wf-dialog-title', onclick: (e) => e.stopPropagation() }, ...body);
+  openLayer(dialog, closeBtn, close);
+}
+
+// その他 on a phone: the screens without a tab, in a sheet from the bottom.
+function openMore(opener) {
+  const close = () => closeLayer(opener);
+  const closeBtn = h('button', { type: 'button', class: 'wf-close', 'aria-label': '閉じる', onclick: close, text: '×' });
+  const about = card(() => {
+    close();
+    openAbout({ type: 'server' }, opener);
+  });
+  openLayer(h('div', { class: 'wf-dialog wf-more', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'wf-more-title', onclick: (e) => e.stopPropagation() },
+    h('div', { class: 'wf-more-head' }, h('h2', { id: 'wf-more-title', text: 'その他' }), closeBtn),
+    navItem('server', 'サーバー', 'server'), navItem('knowledge', 'ナレッジ', 'knowledge'), cameraItem(), deskItem(), settingsItem(), about), closeBtn, close);
+}
+
+let layerKeys = null;
+function closeLayer(opener) {
+  layer.replaceChildren();
+  document.removeEventListener('keydown', layerKeys, true);
+  // The tabs are drawn again on each reading, so the one pressed may be gone.
+  (opener?.isConnected ? opener : document.querySelector(`[data-key="${opener?.dataset?.key}"]`))?.focus?.();
+}
+
+// A dialog over the page: Escape and a press outside close it, and Tab stays in it.
+function openLayer(dialog, focusOn, close) {
   const backdrop = h('div', { class: 'wf-backdrop', onclick: close }, dialog);
   function onKey(e) {
     if (e.key === 'Escape') {
@@ -209,9 +242,23 @@ function openAbout(what, opener) {
     }
   }
   layer.replaceChildren(backdrop);
+  layerKeys = onKey;
   document.addEventListener('keydown', onKey, true);
-  closeBtn.focus();
+  focusOn.focus();
 }
+
+// A phone's keyboard lies over the page: while it is up, the frame takes the height left above
+// it, and the tabs go (phone.css), so that the box being written in stays in view.
+const seen = window.visualViewport;
+seen?.addEventListener('resize', () => {
+  const up = phone() && window.innerHeight - seen.height * seen.scale > 120;
+  document.documentElement.classList.toggle('wf-kb', up);
+  if (up) document.documentElement.style.setProperty('--seen', `${seen.height}px`);
+  else document.documentElement.style.removeProperty('--seen');
+  if (up) window.scrollTo(0, 0);
+});
+// Some screens are laid out differently on a phone.
+window.matchMedia?.(PHONE).addEventListener?.('change', () => refresh());
 
 draw();
 refresh();

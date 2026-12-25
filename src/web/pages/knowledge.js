@@ -10,14 +10,15 @@
 // is woken once, outside the conversation). The profile's files only show; changes go through
 // the agents.
 
-import { h, s, skel, profileColor } from '../ui.js';
+import { h, s, icon, skel, profileColor } from '../ui.js';
 import { renderMarkdown } from '../md.js';
 import { settingsCard, settingsBusy, SETTINGS } from './knowledge-secretary.js';
 
 // sel: 'people', one of SETTINGS, or 'profile' (with profile and part: knowledge | procedures |
 // inbox). open: the profiles opened in the list. file: the file of knowledge/ or procedures/
 // opened. person: the person opened in the table.
-const view = { sel: 'people', profile: null, part: null, open: new Set(), file: null, person: null };
+// top: a phone shows the list first, then the one chosen in its place (phone.css).
+const view = { sel: 'people', profile: null, part: null, open: new Set(), file: null, person: null, top: true };
 
 async function load(api) {
   const [list, rules] = await Promise.all([api('/knowledge'), api('/rules')]);
@@ -60,7 +61,7 @@ const chevron = (open) => s('svg', { 'aria-hidden': 'true', width: 12, height: 1
   s('path', { d: open ? 'M2.5 4.5 6 8l3.5-3.5' : 'M4.5 2.5 8 6 4.5 9.5' }));
 
 function choose(ctx, sel, extra = {}) {
-  Object.assign(view, { sel, profile: null, part: null, file: null, ...extra });
+  Object.assign(view, { sel, profile: null, part: null, file: null, top: false, ...extra });
   ctx.refresh();
 }
 
@@ -479,11 +480,13 @@ function render(data, ctx) {
   const { list, rules, one, file } = data;
   const key = view.sel === 'profile' ? `${view.profile}-${view.part}` : view.sel;
   const right = view.sel === 'people' ? peoplePane(rules, ctx) : SETTINGS.includes(view.sel) ? [settingsCard(ctx, rules, view.sel)] : profilePane(one, file, list, ctx);
-  const main = h('section', { class: 'wf-tasklist wf-kn-main', 'aria-label': 'ナレッジ', data: { scroll: `know-${key}` } }, ...right);
+  const main = h('section', { class: 'wf-tasklist wf-kn-main', 'aria-label': 'ナレッジ', data: { scroll: `know-${key}` } },
+    h('button', { type: 'button', class: 'wf-phone wf-backlink', data: { key: 'kn-back' }, onclick: () => { view.top = true; view.person = null; ctx.rerender(); } }, icon('back', 18), h('span', { text: 'ナレッジ' })),
+    ...right);
   current = rules.people.people;
   drawPanel(ctx, rules);
   return h('div', { class: 'wf-page-tasks' }, ctx.head('ナレッジ'), ctx.banner(),
-    h('div', { class: 'wf-tasks-body' }, sideList(list, rules, ctx), main));
+    h('div', { class: ['wf-tasks-body', view.top ? 'wf-kn-top' : 'wf-kn-pane'] }, sideList(list, rules, ctx), main));
 }
 
 function skeleton(ctx) {

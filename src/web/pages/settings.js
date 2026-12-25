@@ -23,6 +23,9 @@ const view = { sec: sectionOf(), editing: false, draft: null, problems: [], savi
 let last = null;
 let ctxRef = null;
 
+// A phone shows the list of settings first (no section in the address), then the one pressed.
+const atTop = () => !(location.hash.slice(1) in SECTIONS);
+
 window.addEventListener('hashchange', () => {
   view.sec = sectionOf();
   view.editing = false;
@@ -62,11 +65,19 @@ function nav(ctx) {
   ctxRef = ctx;
   const p = last?.profile;
   const color = (view.editing && view.draft?.color) || p?.color || '#8cc4ea';
-  const cur = (k) => (view.sec === k ? 'page' : undefined);
   return [
     h('div', { class: 'wf-nav-gap' }),
     h('a', { class: 'wf-nav-item', href: back() }, icon('back'), h('span', { text: '戻る' })),
     h('span', { class: 'wf-set-title', text: '設定' }),
+    ...sectionButtons(color),
+    h('div', { class: 'wf-nav-bottom' }),
+  ];
+}
+
+function sectionButtons(color) {
+  const p = last?.profile;
+  const cur = (k) => (view.sec === k ? 'page' : undefined);
+  return [
     h('button', { type: 'button', class: 'wf-me', aria: { current: cur('profile') }, onclick: () => go('profile') },
       h('span', { class: 'wf-me-avatar', style: { background: color }, 'aria-hidden': 'true', text: initial(p) }),
       h('span', { class: 'wf-me-text' }, h('span', { text: nameOf(p) }), h('span', { text: ghText(p) }))),
@@ -74,7 +85,6 @@ function nav(ctx) {
     ...CATS.map(([k, ic, c, soon]) => h('button', { type: 'button', class: ['wf-catbtn', soon && 'wf-disabled'], aria: { current: cur(k) }, onclick: () => go(k) },
       h('span', { class: 'wf-caticon', style: { background: c }, 'aria-hidden': 'true' }, icon(ic, 16)),
       h('span', { class: 'wf-catlabel', text: SECTIONS[k] }), soon ? soonBadge() : null)),
-    h('div', { class: 'wf-nav-bottom' }),
   ];
 }
 
@@ -263,6 +273,8 @@ function lifeSection(life, colors) {
 }
 
 function table(title, count, kind, heads, rows, empty) {
+  // On a phone the row of heads goes, and each cell says its own (phone.css).
+  for (const r of rows) [...r.children].forEach((c, i) => { if (heads[i]) c.dataset.label = heads[i]; });
   return h('section', { class: 'wf-surface wf-table' },
     h('div', { class: 'wf-table-head' }, h('h2', { text: title }), h('span', { class: 'wf-muted', text: count })),
     heads.length ? h('div', { class: `wf-cols wf-cols-${kind}` }, ...heads.map((x) => h('span', { text: x }))) : null,
@@ -349,7 +361,11 @@ function render(data, ctx) {
   else if (view.sec === 'places') content = placesSection(st, ctx);
   else if (view.sec === 'devices') content = devicesSection(st);
   else content = appsSection(st, ctx);
-  return h('div', { class: 'wf-set-main', data: { scroll: `set-${view.sec}` } },
+  const top = atTop() && !view.editing;
+  return h('div', { class: ['wf-set-main', top && 'wf-set-top'], data: { scroll: top ? 'set-top' : `set-${view.sec}` } },
+    // Only on a phone (phone.css): the list, or the way back to it.
+    top ? h('nav', { class: 'wf-phone wf-set-list', 'aria-label': '設定' }, h('h1', { text: '設定' }), ctx.banner(), h('div', { class: 'wf-surface' }, ...sectionButtons(data.profile?.color || '#8cc4ea')))
+      : h('button', { type: 'button', class: 'wf-phone wf-backlink', data: { key: 'set-back' }, onclick: () => { view.editing = false; location.hash = ''; } }, icon('back', 18), h('span', { text: '設定' })),
     h('div', { class: 'wf-set-col' }, ctx.head(SECTIONS[view.sec]), ctx.banner(), content));
 }
 

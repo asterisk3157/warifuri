@@ -8,7 +8,7 @@
 // view, and every scroll box and control has a data key, so a redraw keeps them. While the
 // panel is open the page is not drawn again (busy), so the panel stays as it is.
 
-import { h, s, skel, profileColor, dueDay, daysFrom, md, mdw, hhmm2 } from '../ui.js';
+import { h, s, skel, profileColor, dueDay, daysFrom, md, mdw, hhmm2, phone } from '../ui.js';
 import { layoutFlow, arrowHead } from '../flow.js';
 
 const view = {
@@ -250,6 +250,41 @@ function flowchart(g, today, ctx) {
     h('div', { class: 'wf-tk-chart' }, chart, free));
 }
 
+// On a phone the boxes would need scrolling sideways, so a goal's tasks are a list there, in the
+// order they are done: each row its state, the title, and what it waits for. With a filter on,
+// only what it counts (all of them in a goal it counts none in, opened by hand).
+export function listOrder(tasks) {
+  const { linked, alone } = splitChart(tasks);
+  const { nodes } = layoutFlow(linked.map((t) => ({ id: t.id, after: t.after })), FLOW);
+  const chain = [...linked].sort((a, b) => nodes[a.id].x - nodes[b.id].x || nodes[a.id].y - nodes[b.id].y);
+  const all = [...chain, ...alone];
+  return [...all.filter(isOpen), ...all.filter((t) => !isOpen(t))];
+}
+
+function taskRow(t, today, ctx) {
+  const st = shown(t);
+  const d = left(t, today);
+  const key = `node-${t.id}`;
+  const before = st === 'blocked' ? t.open_before?.[0]?.title : null;
+  const open = isOpen(t);
+  return h('button', { type: 'button', class: ['wf-tk-row', !open && 'wf-tk-row-done'], data: { key }, 'aria-pressed': String(view.sel === t.id), onclick: () => openTask(t.id, key) },
+    h('span', { class: ['wf-tk-ring', `wf-tk-ring-${st}`], 'aria-hidden': 'true', text: st === 'done' ? '✓' : '' }),
+    h('span', { class: 'wf-tk-row-main' },
+      h('span', { class: 'wf-tk-row-title', text: t.title }),
+      open ? h('span', { class: 'wf-tk-row-meta' },
+        QUIET.has(st) || before ? null : h('span', { class: st === 'running' ? 'wf-node-st-on' : '', text: STATE[st] ?? st }),
+        before ? h('span', { class: 'wf-tk-row-before', text: `「${before}」のあと` }) : null,
+        (WHO[t.mode] ?? WHO.ai_worker)[2] ? h('span', { text: 'AI' }) : null,
+        prepTag(t, ctx.now),
+        d === null ? null : h('span', { style: { color: dueColor(d), fontWeight: d <= 3 ? '600' : '' }, text: `${leftText(d)}${prov(t)}` })) : h('span', { class: 'wf-sr', text: STATE[st] ?? st })));
+}
+
+function taskList(tasks, today, ctx) {
+  const list = listOrder(tasks);
+  const hits = view.filter ? list.filter((t) => hit(t, today)) : list;
+  return h('div', { class: 'wf-tk-list' }, ...(hits.length ? hits : list).map((t) => taskRow(t, today, ctx)));
+}
+
 // The counts at the top, as one quiet row of words; each one lifts what it counts in the charts.
 // A count of none is left out (unless it is the one on), so the row says only what is there.
 function band(open, today, ctx) {
@@ -305,6 +340,7 @@ function goalSection(g, today, ctx, colors) {
     shut ? null : h('div', { class: 'wf-tk-gbody', id: body },
       o ? h('p', { class: 'wf-tk-gout', title: g.outcome, text: o }) : null,
       !total ? h('p', { class: 'wf-tk-empty', text: 'タスクはまだありません' })
+        : phone() ? taskList(g.tasks, today, ctx)
         : real ? flowchart(g, today, ctx)
           : h('div', { class: 'wf-tk-loose' }, ...openTasks.map((t) => box(t, today, ctx, `box-${t.id}`)), ...doneTasks.map((t) => box(t, today, ctx, `box-${t.id}`)))));
 }
