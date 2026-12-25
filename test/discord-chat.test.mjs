@@ -63,7 +63,7 @@ test('discord chat: only what the person writes in the channel goes to the secre
   // A file alone is not passed on; the person is told where to send it.
   await msg({ content: '', attachments: [{ filename: 'a.png' }] });
   assert.equal(w.sent.length, 1);
-  assert.match(w.calls.at(-1).post, /ファイルは画面から送ってください/);
+  assert.match(w.calls.at(-1).post, /^Discord からはファイルを送れません。秘書の画面から送ってください$/);
   // With the secretary off, the person is told.
   w.off();
   await msg({ content: 'もしもし' });
@@ -79,7 +79,7 @@ test('discord chat: a question as buttons and a menu; pressing answers it', asyn
   assert.equal(rows[1].components[0].type, 3);
   assert.equal(rows[1].components[0].max_values, 2);
   assert.equal(rows[2].components[0].custom_id, `wf:l:${q.id}`);
-  const press = (custom_id, extra = {}) => w.talk.onEvent('INTERACTION_CREATE', { id: 'i1', token: 'tk', type: 3, member: { user: { id: PERSON } }, message: { content: '秘書から質問があります。' }, data: { custom_id, ...extra } });
+  const press = (custom_id, extra = {}) => w.talk.onEvent('INTERACTION_CREATE', { id: 'i1', token: 'tk', type: 3, member: { user: { id: PERSON } }, message: { content: '【期日】延ばしますか？' }, data: { custom_id, ...extra } });
   await press(`wf:a:${q.id}:0:1`);
   let now = w.ledger.getMessage(q.id);
   assert.deepEqual(now.data.answers[0].picked, ['そのまま']);
@@ -106,7 +106,7 @@ test('discord chat: a question with two questions goes as a message per question
   const q = ask(w.ledger);
   const msgs = askMessages(q);
   assert.equal(msgs.length, 2);
-  assert.equal(msgs[0].text, '秘書から質問が2つあります。\n\n質問1【期日】延ばしますか？');
+  assert.equal(msgs[0].text, '質問が2つあります。\n\n質問1【期日】延ばしますか？');
   assert.equal(msgs[1].text, '質問2【分野】どれに入れますか？');
   const ids = (m) => m.components.flatMap((r) => r.components.map((c) => c.custom_id));
   assert.deepEqual(ids(msgs[0]), [`wf:a:${q.id}:0:0`, `wf:a:${q.id}:0:1`], 'the first holds only its own buttons');
@@ -139,7 +139,7 @@ test('notifier: a question with two questions is posted as two messages, the per
   const q = ask(ledger);
   assert.equal(await notifier.tick(), 1);
   assert.deepEqual(posts.map((p) => p.mention), [true, false]);
-  assert.match(posts[0].text, /^秘書から質問が2つあります。/);
+  assert.match(posts[0].text, /^質問が2つあります。/);
   assert.match(posts[1].text, /^質問2【分野】.*\nhttps:\/\/w\.example\.com\/secretary$/);
   assert.equal(posts[1].components.at(-1).components[0].custom_id, `wf:l:${q.id}`);
 });
@@ -367,5 +367,5 @@ test('notifier: a thread opened on the screen gets a Discord thread once somethi
   const after = calls.slice(before);
   assert.deepEqual(after.find((c) => 'startThread' in c), { startThread: null, name: '画面だけの発言' });
   const channel2 = threads.channelOf(sub2.id);
-  assert.deepEqual(after.filter((c) => c.channel === channel2).map((c) => c.post), ['秘書のこの発言から始まったスレッドです。\n> 画面だけの発言', '(Web から)\nこちらも']);
+  assert.deepEqual(after.filter((c) => c.channel === channel2).map((c) => c.post), ['秘書のこの発言から始めたスレッドです。\n> 画面だけの発言', '(Web から)\nこちらも']);
 });

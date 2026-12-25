@@ -62,8 +62,9 @@ export function noticeOf(m, link, { talking = false, mirror = false } = {}) {
     return { text: `朝の報告です。\n${clip(m.body, BODY_MAX)}${tail}`, mention: false, components: replyComponents(m) };
   }
   // A replan that came with a change of the calendar under the plan (alert) calls the person.
+  // It goes as the secretary wrote it: its first line says the plan was made again (replan.md).
   if (m.role === 'secretary' && m.data?.scheduled === 'replan' && m.body.trim()) {
-    return { text: `計画を組み直しました。\n${clip(m.body, BODY_MAX)}${tail}`, mention: Boolean(m.data?.alert), components: replyComponents(m) };
+    return { text: `${clip(m.body, BODY_MAX)}${tail}`, mention: Boolean(m.data?.alert), components: replyComponents(m) };
   }
   if (m.role === 'system' && m.data?.failure) return { text: `${m.body}${tail}`, mention: true };
   if (m.role === 'system' && m.data?.deadline) return { text: `${m.body}${tail}`, mention: true };
@@ -142,7 +143,7 @@ export function createNotifier({ ledger, discord, file, publicUrl = null, night 
       if (from) channel = await discord.startThread(from, thread.title).catch(() => null);
       if (!channel) {
         channel = await discord.startThread(null, thread.title);
-        await discord.post(`秘書のこの発言から始まったスレッドです。\n> ${clip(parent?.body ?? '', 300).replace(/\n/g, '\n> ')}`, { channel: channel.id });
+        await discord.post(`秘書のこの発言から始めたスレッドです。\n> ${clip(parent?.body ?? '', 300).replace(/\n/g, '\n> ')}`, { channel: channel.id });
       }
       // What was said before since stays on the screen; the rest goes.
       const before = list.filter((m) => m.created_at <= since).at(-1);

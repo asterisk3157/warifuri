@@ -52,17 +52,19 @@ export const DISALLOWED = [
 ];
 // What claude says when its login is gone: the person has to log in again on the machine.
 export const LOGIN_EXPIRED = /Failed to authenticate|OAuth session expired|Please run \/login|Invalid API key|Not logged in/i;
-const LOGIN_TEXT = 'サーバーの機械の Claude のログインが切れています。サーバーの機械で claude を起動し、/login でログインし直してください。';
+// What the person is told when claude did not start.
+export const START_TEXT = '秘書を起動できませんでした。サーバーで warifuri secretary enable を実行してください。';
+const LOGIN_TEXT = 'サーバーの Claude のログインが切れています。サーバーで claude を起動し、/login でログインし直してください。';
 
 // Why a run failed, for the person: { reason, text }, or null when it did not fail (or did
 // not run). out: what runJob or a turn of the conversation resolved to; said: what claude
 // wrote at the end (its log or its result).
 export function failureOf(out, said = '') {
   if (!out || out.busy || out.skipped) return null;
-  if (out.error) return { reason: 'start', text: '秘書を起こせませんでした。サーバーの機械で warifuri secretary enable を確かめてください。' };
-  if (LOGIN_EXPIRED.test(said)) return { reason: 'login', text: `秘書を起こせませんでした。${LOGIN_TEXT}` };
+  if (out.error) return { reason: 'start', text: START_TEXT };
+  if (LOGIN_EXPIRED.test(said)) return { reason: 'login', text: `秘書を起動できませんでした。${LOGIN_TEXT}` };
   if (out.timedOut) return { reason: 'timeout', text: '時間内に終わりませんでした。' };
-  if (out.code !== 0 && out.code !== undefined) return { reason: 'exit', text: `途中で止まりました。記録は ${out.logFile ?? 'ログ'} にあります。` };
+  if (out.code !== 0 && out.code !== undefined) return { reason: 'exit', text: `途中で止まりました。ログは ${out.logFile ?? 'サーバー'} にあります。` };
   return null;
 }
 

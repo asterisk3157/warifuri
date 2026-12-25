@@ -83,7 +83,7 @@ test('notifier: from now on, the questions, the morning report and failures; not
   w.ledger.addMessage(w.thread.id, { role: 'system', body: 'カレンダーの同期が失敗しました。', data: { failure: 'login' } }, S);
   assert.equal(await w.notifier.tick(), 3);
   assert.deepEqual(w.posts.map((p) => [p.text, p.mention]), [
-    ['秘書から質問があります。\n【期日】延ばしますか？\nhttps://w.example.com/secretary', true],
+    ['【期日】延ばしますか？\nhttps://w.example.com/secretary', true],
     ['朝の報告です。\n今日は会議が1件あります。\nhttps://w.example.com/secretary', false],
     ['カレンダーの同期が失敗しました。\nhttps://w.example.com/secretary', true],
   ]);

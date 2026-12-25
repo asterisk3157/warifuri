@@ -77,8 +77,8 @@ function dueWords(due, stage) {
 
 // The note for the tasks told now ([{ task, stage }]).
 export function deadlineNote(items) {
-  const lines = items.map(({ task, stage }) => `- ${dueWords(task.due, stage)}が締切${task.due_provisional ? '(仮)' : ''}: ${task.title}`);
-  return ['締切が近いのに、まだ終わっていないタスクがあります。やりましょう。', ...lines].join('\n');
+  const lines = items.map(({ task, stage }) => `- ${dueWords(task.due, stage)}まで${task.due_provisional ? '(仮)' : ''}: ${task.title}`);
+  return ['締切が近いタスクがあります。やりましょう。', ...lines].join('\n');
 }
 
 // Every open task with a due: from the goals and the tasks with no goal.

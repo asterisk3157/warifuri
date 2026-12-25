@@ -58,7 +58,7 @@ import { createStreamReader, UNSUPPORTED } from './stream.mjs';
 import { replanLine } from './replan.mjs';
 import {
   deviceOf, paths, ownerOnlyDir, readSecretaryKey, writeMcpConfig, writeClaudeSettings, serverUrl, scheduleFrom, readyToSchedule, claudeArgs,
-  claudeEnv, factLines, languageLines, readInstructions, openLog, defaultSpawn, kill, INSTRUCTIONS_DIR, failureOf,
+  claudeEnv, factLines, languageLines, readInstructions, openLog, defaultSpawn, kill, INSTRUCTIONS_DIR, failureOf, START_TEXT,
 } from './secretary.mjs';
 
 // How many earlier messages a new session is given, and how much of each.
@@ -134,23 +134,18 @@ export function noticeLine(c, words = NOTICE_WORDS) {
   return `${words[c.change]}: ${[span, c.title].filter(Boolean).join(' ')}`;
 }
 
-// What each run of the secretary is called in the note of the tasks it closed.
-const CLOSED_BY = {
-  nightly: '毎晩の見張り', inbox: '受信箱の整理', sync: 'カレンダーの同期', morning: '朝の報告', weekly: '週の完了確認', calendar: 'カレンダーの確認',
-  replan: '計画の組み直し',
-};
 export const CLOSED_LIST_MAX = 10;
 
 // The one note for the tasks a run of the secretary closed without asking (their grounds were
 // clear): what it closed, and how to undo it.
-export function closedNote(job, tasks) {
-  const head = `${CLOSED_BY[job] ?? '秘書'}で、終わっていたタスクを${tasks.length}件閉じました。`;
+export function closedNote(tasks) {
+  const head = `秘書がタスクを${tasks.length}件閉じました。`;
   const lines = tasks.slice(0, CLOSED_LIST_MAX).map((t) => {
     const why = t.state === 'done' ? t.result : t.reason;
     return `- ${t.title}${t.state === 'discarded' ? '(やめた)' : ''}${why ? `: ${clip(why.replace(/\n+/g, ' '), 80)}` : ''}`;
   });
   if (tasks.length > CLOSED_LIST_MAX) lines.push(`- ほかに${tasks.length - CLOSED_LIST_MAX}件`);
-  return [head, ...lines, '違っていたら「〇〇を戻して」と言ってください。'].join('\n');
+  return [head, ...lines, '戻すときは「〇〇を戻して」と送ってください。'].join('\n');
 }
 
 // Who writes the replies and the runner's own notes in the thread.
@@ -492,7 +487,7 @@ export function createChat(ledger, cfg, ctx = {}) {
   const tellClosed = (job, mark) => {
     const tasks = ledger.closedTasksSince(mark, WRITER.device);
     if (!tasks.length) return null;
-    return notice(closedNote(job, tasks), { auto_closed: { job, tasks: tasks.map((t) => t.id) } });
+    return notice(closedNote(tasks), { auto_closed: { job, tasks: tasks.map((t) => t.id) } });
   };
   const agentThread = () => ledger.getThread(AGENT_THREAD.kind);
 
@@ -604,7 +599,7 @@ export function createChat(ledger, cfg, ctx = {}) {
     } else if (ok) note(thread.id, '返事が空でした。もう一度送ってください。');
     else if (out.error) {
       log(`secretary chat: did not start: ${out.error}`);
-      note(thread.id, '秘書を起こせませんでした。サーバーの機械で warifuri secretary enable を確かめてください。', { failure: 'start' });
+      note(thread.id, START_TEXT, { failure: 'start' });
     } else if (out.timedOut) note(thread.id, '時間内に返事ができませんでした。もう一度送ってください。', trigger ? { failure: 'timeout' } : undefined);
     else if (failureOf(out, out.result?.text ?? '')?.reason === 'login') {
       log('secretary chat: claude is not logged in');
@@ -776,7 +771,7 @@ export function createChat(ledger, cfg, ctx = {}) {
       if (abort.signal.aborted) throw new LedgerError(['サーバーが止まるところなので、登録できませんでした']);
       if (out.error) {
         log(`secretary tell: did not start: ${out.error}`);
-        throw new LedgerError(['秘書を起こせませんでした。サーバーの機械で warifuri secretary enable を確かめてください']);
+        throw new LedgerError([START_TEXT.replace(/。$/u, '')]);
       }
       if (out.timedOut) throw new LedgerError(['時間内に登録が終わりませんでした。もう一度送ってください']);
       const ok = out.code === 0 && out.result && !out.result.isError;

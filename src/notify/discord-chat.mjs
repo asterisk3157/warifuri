@@ -40,7 +40,7 @@ export function askComponents(ask, { only = null, later = true } = {}) {
     const picked = new Set(answers[qi]?.picked ?? []);
     if (q.multiSelect) {
       return row({
-        type: MENU, custom_id: `wf:a:${ask.id}:${qi}`, placeholder: clip(q.header ?? '選ぶ', 150),
+        type: MENU, custom_id: `wf:a:${ask.id}:${qi}`, placeholder: clip(q.header ?? '選択してください', 150),
         min_values: 1, max_values: q.options.length,
         options: q.options.map((o, oi) => ({
           label: clip(o.label, LABEL_MAX), value: String(oi),
@@ -66,7 +66,7 @@ export function askMessages(ask) {
   const questions = (ask.data?.questions ?? []).slice(0, 4);
   if (questions.length < 2) return [{ text: askText(ask), components: askComponents(ask) }];
   return questions.map((q, qi) => ({
-    text: `${qi === 0 ? `秘書から質問が${questions.length}つあります。\n\n` : ''}質問${qi + 1}【${q.header}】${q.question}`,
+    text: `${qi === 0 ? `質問が${questions.length}つあります。\n\n` : ''}質問${qi + 1}【${q.header}】${q.question}`,
     components: askComponents(ask, { only: [qi], later: qi === questions.length - 1 }),
   }));
 }
@@ -89,7 +89,7 @@ export function replyComponents(m) {
 
 // The words that mark a question withdrawn (取り下げ).
 export const WITHDRAWN_MARK = '取り下げ済み';
-export const withdrawnHead = (ask) => `【${WITHDRAWN_MARK}】${ask.data?.withdrawn?.reason ?? '答えが出たため'}、この質問は取り下げました。`;
+export const withdrawnHead = (ask) => `【${WITHDRAWN_MARK}】${ask.data?.withdrawn?.reason ?? '答えが出たため'}`;
 
 // The messages of a withdrawn question, as they are rewritten in Discord: the same words as
 // askMessages, marked withdrawn, with no buttons.
@@ -99,8 +99,7 @@ export function withdrawnMessages(ask) {
 
 // The question as words, for the message the buttons hang under.
 export function askText(ask) {
-  const lines = (ask.data?.questions ?? []).map((q) => `【${q.header}】${q.question}`);
-  return `秘書から質問があります。\n${lines.join('\n')}`;
+  return (ask.data?.questions ?? []).map((q) => `【${q.header}】${q.question}`).join('\n');
 }
 
 // { onEvent(type, data) } for the gateway. chat: the secretary's conversation
@@ -111,7 +110,8 @@ export function createDiscordChat({ chat, ledger, discord, threads = null, log =
   const WRITER = { actor: 'discord', device: null };
   const person = (d) => d.member?.user?.id ?? d.user?.id ?? d.author?.id ?? null;
   const say = (d, text) => discord.respond(d, { type: REPLY, data: { content: text, flags: EPHEMERAL } });
-  const problemText = (err) => (err instanceof LedgerError ? err.problems.join('\n') : '送れませんでした。もう一度押してください');
+  // again: what the person does to try once more (write it again, or press again).
+  const problemText = (err, again = 'もう一度押してください') => (err instanceof LedgerError ? err.problems.join('\n') : `送れませんでした。${again}`);
 
   // Shows "writing…" while the secretary replies, in the channel for the main conversation and
   // in its Discord thread for a thread.
@@ -139,16 +139,16 @@ export function createDiscordChat({ chat, ledger, discord, threads = null, log =
     const tell = (text) => discord.post(text, where).catch(() => {});
     const text = String(d.content ?? '').trim();
     if (!text) {
-      if (d.attachments?.length) await tell('Discord からはファイルを送れません。ファイルは画面から送ってください');
+      if (d.attachments?.length) await tell('Discord からはファイルを送れません。秘書の画面から送ってください');
       return;
     }
     try {
       chat.send(text, WRITER, thread ? { thread } : undefined);
       typingAt.set(d.channel_id, Date.now());
       discord.typing(d.channel_id).catch(() => {});
-      if (d.attachments?.length) await tell('文字だけを秘書に渡しました。ファイルは画面から送ってください');
+      if (d.attachments?.length) await tell('テキストだけを送りました。ファイルは秘書の画面から送ってください');
     } catch (err) {
-      await tell(problemText(err));
+      await tell(problemText(err, 'もう一度送ってください'));
     }
   }
 
@@ -166,7 +166,7 @@ export function createDiscordChat({ chat, ledger, discord, threads = null, log =
     const channel = await discord.startThread(d.message?.id, t.title);
     threads.add(channel.id, t.id, last);
     await discord.respond(d, { type: UPDATE, data: { content: clip(`${d.message?.content ?? ''}\n→ ${THREAD_OPTION}`, 2000), components: [] } });
-    await discord.post(last ? '画面で始めたスレッドです。続きをここに書けます' : 'ここに書くと、このスレッドで秘書と話せます', { channel: channel.id }).catch(() => {});
+    await discord.post(last ? '秘書の画面で始めたスレッドです。続きはここに書けます' : 'このスレッドで秘書と話せます', { channel: channel.id }).catch(() => {});
   }
 
   async function interaction(d) {
@@ -181,7 +181,7 @@ export function createDiscordChat({ chat, ledger, discord, threads = null, log =
       if (kind === 'r') {
         const m = ledger.getMessage(id);
         const option = m?.data?.options?.[Number(a)];
-        if (!option) throw new LedgerError(['この返事の候補は、もうありません']);
+        if (!option) throw new LedgerError(['このボタンは、もう使えません']);
         const main = ledger.getThread()?.id;
         if (option === THREAD_OPTION && threads && m.thread_id === main) {
           await openThread(d, m);
@@ -202,7 +202,7 @@ export function createDiscordChat({ chat, ledger, discord, threads = null, log =
       } else if (kind === 'a') {
         const ask = ledger.getMessage(id);
         const q = ask?.data?.questions?.[Number(a)];
-        if (!q) throw new LedgerError(['この質問は、もうありません']);
+        if (!q) throw new LedgerError(['この質問には、もう答えられません']);
         const picked = b !== undefined ? [q.options[Number(b)]?.label] : (d.data.values ?? []).map((v) => q.options[Number(v)]?.label);
         chat.answer(id, { index: Number(a), picked: picked.filter(Boolean) }, WRITER);
       } else {

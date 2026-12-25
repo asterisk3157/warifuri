@@ -608,7 +608,7 @@ function startCalendarWatch(cfg, chat, ledger) {
     onProblem: (err) => {
       if (failed || !chat.on || !['invalid_grant', 'invalid_client', 'unauthorized_client'].includes(err.reason)) return;
       failed = true;
-      chat.failure({ reason: 'google', text: 'Google カレンダーを読めませんでした。サーバーの機械で warifuri google login をやり直してください。' });
+      chat.failure({ reason: 'google', text: 'Google カレンダーを読めませんでした。サーバーで warifuri google login をやり直してください。' });
     },
   });
   log(`calendar: watching Google Calendar every ${pollMin} min${pushAddress ? ', with push' : ''}`);
@@ -646,7 +646,7 @@ function startSecretary(cfg, chat, ledger) {
     if (!f) failed = null;
     else if (f.reason !== failed) {
       failed = f.reason;
-      chat.failure({ reason: f.reason, text: `${secretary.JOB_TITLES[job]}が失敗しました。${f.text}` });
+      chat.failure({ reason: f.reason, text: `${secretary.JOB_TITLES[job]}に失敗しました。${f.text}` });
     }
     return out;
   };
