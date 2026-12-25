@@ -8,7 +8,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { openLedger, LedgerError } from '../src/ledger/ledger.mjs';
 import { readNetwork, writeNetwork, changeNetwork, checkNetwork } from '../src/ledger/network.mjs';
-import { layoutNetwork, networkStates, notDrawn, stackNetwork } from '../src/web/netmap.js';
+import { changeOf, draftOf, layoutNetwork, networkStates, newId, notDrawn, stackNetwork } from '../src/web/netmap.js';
 import { createServer } from '../src/server/mcp.mjs';
 
 const AGENT = { actor: 'device-key', device: 'laptop' };
@@ -217,6 +217,13 @@ test('the network tool and the Web screen read and change the same map', async (
   assert.equal(late.status, 400);
   assert.match((await late.json()).problems[0], /読み直してから/);
   assert.deepEqual((await call()).map, smaller);
+
+  // The form of the screen sends only what it changes.
+  const formed = await post({ change: { set_nodes: [{ id: 'cam', name: 'cam', kind: 'device' }] } });
+  assert.deepEqual((await formed.json()).map.nodes.map((n) => n.id), ['net', 'router', 'cam']);
+  assert.equal(ledger.records('network').at(-1).actor, 'web');
+  assert.equal((await post({ change: { remove_nodes: ['cam'] } }, { Origin: 'https://evil.example' })).status, 403);
+  for (const body of [{ change: { remove_nodes: ['cam'] }, map: null }, { change: null }, { change: { remove_nodes: ['none'] } }]) assert.equal((await post(body)).status, 400, JSON.stringify(body));
   for (const f of ['/web/netmap.js', '/web/pages/server-network.js']) assert.equal((await fetch(`${base}${f}`)).status, 200, f);
 });
 
@@ -265,4 +272,41 @@ test('not drawn: what the monitoring sees and no node stands for', () => {
   };
   assert.deepEqual(notDrawn(HOME.nodes, detail), { machines: ['box-c'], guests: [{ host: 'box-a', name: 'web' }, { host: 'box-b', name: 'photos' }] });
   assert.deepEqual(notDrawn(HOME.nodes, null), { machines: [], guests: [] });
+});
+
+test('the form: a node opened and saved untouched changes nothing, and only what differs is sent', (t) => {
+  const L = fresh(t);
+  const map = writeNetwork(L, HOME, { version: 0 }, AGENT).map;
+  for (const n of map.nodes) assert.equal(changeOf(map, n.id, draftOf(map, n.id)).change, null, n.id);
+
+  const d = draftOf(map, 'router');
+  assert.deepEqual(d.lines.map((l) => l.other), ['net', 'hub', 'box-b']);
+  d.address = ' ';
+  d.note = ' 居間 ';
+  d.lines[0].label = '10 Gbps'; // the line is kept from the router to the net
+  d.lines[1].kind = 'wireless'; // another kind is another line, in place of the one there
+  d.lines[2].other = 'phone';
+  d.lines.push({ other: '', kind: 'wired', label: 'x' }); // not chosen: left out
+  const out = changeOf(map, 'router', d);
+  assert.deepEqual(out.change.set_nodes, [{ id: 'router', address: null, note: '居間' }]);
+  const after = changeNetwork(L, out.change, AGENT).map;
+  assert.deepEqual(after.nodes[1], { id: 'router', name: 'ルーター', kind: 'router', note: '居間' });
+  assert.deepEqual(after.links, [
+    { from: 'router', to: 'net', kind: 'wired', label: '10 Gbps' }, { from: 'hub', to: 'box-a', kind: 'wired' }, { from: 'phone', to: 'photos', kind: 'tunnel', label: 'VPN' },
+    { from: 'router', to: 'hub', kind: 'wireless', label: '1 Gbps' }, { from: 'router', to: 'phone', kind: 'wired' },
+  ]);
+});
+
+test('the form: a new node gets an id of its own, also as the first of the map', (t) => {
+  const L = fresh(t);
+  const first = changeOf(null, null, { ...draftOf(null, null), name: 'ルーター', kind: 'router' });
+  assert.equal(first.id, 'router');
+  const { map } = changeNetwork(L, first.change, AGENT);
+  const second = changeOf(map, null, { ...draftOf(map, null), name: 'My NAS', kind: 'server', lines: [{ other: 'router', kind: 'wired', label: '' }] });
+  assert.deepEqual(changeNetwork(L, second.change, AGENT).map.links, [{ from: 'my-nas', to: 'router', kind: 'wired' }]);
+  assert.deepEqual([newId('ルーター', 'router', map.nodes), newId('---', 'vm', []), newId('x'.repeat(50), 'vm', []).length], ['router-2', 'vm', 28]);
+
+  const draft = { ...draftOf(map, null), lines: [{ other: 'router', kind: 'wired', label: '' }, { other: 'router', kind: 'wired', label: 'a' }] };
+  assert.equal(changeOf(map, null, draft).problems.length, 2); // no name, and a line twice
+  assert.match(changeOf(map, null, { ...draft, name: 'a' }).problems[0], /2つあります/);
 });
