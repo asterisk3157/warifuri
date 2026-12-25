@@ -143,6 +143,7 @@ test('endpoint shapes', async (t) => {
   const read = thesis.tasks.find((x) => x.id === ids.a);
   assert.equal(read.hold.device, 'laptop');
   assert.equal(read.hold.place_name, 'thesis');
+  assert.deepEqual([read.device, write.device], [{ name: 'laptop', now: true }, null]);
   // 記録の要点: newest first, who did it.
   assert.deepEqual(read.log.map((l) => [l.kind, l.by]), [['started', 'laptop'], ['created', 'human']]);
   assert.equal(read.priority, null);
@@ -791,6 +792,8 @@ test('tasks endpoint: 記録の要点 carries the line that came with a release,
   const tasks = await (await get(base, '/web/api/tasks')).json();
   const read = tasks.goals.find((g) => g.id === ids.goal).tasks.find((x) => x.id === ids.a);
   assert.deepEqual(read.log.slice(0, 3).map((l) => [l.kind, l.note]), [['done', '読み終えた'], ['waiting', '図の確認'], ['released', '2章から']]);
+  // Nobody holds it any more: the device that started it last.
+  assert.deepEqual(read.device, { name: 'laptop', now: false });
 });
 
 test('確認待ち: the open checks with their tasks, OK and 戻す, and the count on the menu', async (t) => {
