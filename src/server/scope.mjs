@@ -12,7 +12,7 @@
 // conversation (ask_origin) only about a task of its write_profiles, and never sees the checks of
 // those questions: an answer reaches it in for_me only once the person said OK.
 
-import { seesProfile, hides, writesProfile } from '../ledger/scope.mjs';
+import { seesProfile, hides, writesProfile, isAgentScope, hidesAny } from '../ledger/scope.mjs';
 
 export const GUEST_CHECKS_PER_DAY = 10;
 // The kinds a guest adds itself (closed and outside are written by warifuri).
@@ -54,13 +54,13 @@ const BOOKING_KEEP = ['id', 'kind', 'title', 'starts_at', 'ends_at', 'task_id', 
 
 const pick = (obj, keys) => Object.fromEntries(keys.filter((k) => k in obj).map((k) => [k, obj[k]]));
 
-const errorResult = (message) => ({ content: [{ type: 'text', text: message }], isError: true });
+export const errorResult = (message) => ({ content: [{ type: 'text', text: message }], isError: true });
 const asResult = (value, text = value) => ({ content: [{ type: 'text', text: JSON.stringify(text, null, 2) }], structuredContent: value });
 
-const notThere = (id) => errorResult(`${id} というゴール・タスク・習慣・作業フォルダはありません`);
+export const notThere = (id) => errorResult(`${id} というゴール・タスク・習慣・作業フォルダはありません`);
 
 // The profile a goal, task, habit or place belongs to, or null (also when there is no such item).
-function profileOf(ledger, id) {
+export function profileOf(ledger, id) {
   const item = id ? ledger.get(id) : null;
   if (!item) return null;
   if (item.kind === 'habit') return item.goal_id ? (ledger.get(item.goal_id)?.profile ?? null) : null;
@@ -106,7 +106,7 @@ function profileRefusal(scope, profile, verb) {
 // again from them. A birthday goes only when the guest sees each person's people. The secretary's
 // own words (a question, the morning report, a replan, an alert, a failure) may speak of any
 // profile, so a guest that has anything hidden gets only that there is one, to read on the screen.
-function guestNotice(ledger, scope, n) {
+export function guestNotice(ledger, scope, n) {
   if (n.kind === 'deadline' || n.kind === 'auto_closed') {
     const tasks = (n.tasks ?? []).map((id) => ledger.get(id)).filter((t) => t?.kind === 'task' && seesProfile(scope, t.profile ?? null) && !hides(scope, t.profile ?? null, 'details'));
     if (!tasks.length) return null;
@@ -121,15 +121,15 @@ function guestNotice(ledger, scope, n) {
     });
     return seen ? n : null;
   }
-  const hidesAny = Object.values(scope.hide ?? {}).some((items) => items.length);
-  if (!hidesAny) return n;
+  const hiding = isAgentScope(scope) ? hidesAny(scope) : Object.values(scope.hide ?? {}).some((items) => items.length);
+  if (!hiding) return n;
   const what = { ask: '秘書から質問', morning: '秘書の朝の報告', replan: '秘書が計画を組み直した知らせ', failure: '秘書が動けなかった知らせ', alert: '秘書からの知らせ' }[n.kind] ?? '秘書からの知らせ';
   return { id: n.id, kind: n.kind, at: n.at, urgent: n.urgent, text: `${what}があります。中身は秘書の画面で見てください(伏せたプロフィールの話が入りうるので、ここには載せません)。`, details_hidden: true };
 }
 
 // The tasks the person said were not work for an AI outside, as a guest may see them: only of
 // its write_profiles.
-const guestUnsuited = (scope, list) => (list ?? []).filter((u) => writesProfile(scope, u.profile ?? null));
+export const guestUnsuited = (scope, list) => (list ?? []).filter((u) => writesProfile(scope, u.profile ?? null));
 
 const GUARDS = {
   checks: {
@@ -325,12 +325,16 @@ const GUARDS = {
 
 // Stands in for the McpServer while the tools are registered: what registerTool is given for
 // a tool out of the scope is dropped, and the rest is registered wrapped.
-export function scopedRegistrar(server, ledger, scope, device = null) {
-  const allowed = new Set([...GUEST_READ_TOOLS, ...scope.write]);
+export const scopedRegistrar = (server, ledger, scope, device = null) =>
+  guardedRegistrar(server, ledger, scope, device, [...GUEST_READ_TOOLS, ...scope.write], GUARDS);
+
+// The same with the tools and the guards given (agent-scope.mjs has its own).
+export function guardedRegistrar(server, ledger, scope, device, tools, guards) {
+  const allowed = new Set(tools);
   return {
     registerTool(name, config, handler) {
       if (!allowed.has(name)) return null;
-      const guard = GUARDS[name] ?? {};
+      const guard = guards[name] ?? {};
       return server.registerTool(name, config, async (args, extra) => {
         const refused = guard.before?.(ledger, scope, args ?? {}, device);
         if (refused) return refused;

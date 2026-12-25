@@ -7,6 +7,8 @@
 //   warifuri key add <device> [--guest] [--profiles <a,b>] [--hide <profile>[=people,knowledge,details]]...
 //                             [--write <note,ask_secretary,prep,start,release,close>]
 //                             [--write-profiles <a,b>]   (a guest: a key with a scope)
+//   warifuri key add <device> --agent --write-profiles <a,b> [--hide <profile>]... [--profiles <a,b>]
+//                             (an agent on the person's own machine, kept from some profiles)
 //   warifuri key scope <device> [the same flags | --clear]       (show or change a device's scope)
 //   warifuri key list
 //   warifuri key revoke <device>     (also ends the device's GitHub logins)
@@ -44,7 +46,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { openLedger, LedgerError } from './ledger/ledger.mjs';
-import { normalizeScope, HIDE_ITEMS } from './ledger/scope.mjs';
+import { normalizeScope, isAgentScope, HIDE_ITEMS } from './ledger/scope.mjs';
 import { createServer } from './server/mcp.mjs';
 import { oauthConfig, cleanClientName } from './server/oauth.mjs';
 import { backupLedger } from './ledger/backup.mjs';
@@ -88,7 +90,8 @@ const USAGE = [
   '       warifuri import <snapshot.json> [--actor <name>]',
   '       warifuri key add <device> [--guest] [--profiles <a,b>] [--hide <profile>[=people,knowledge,details]]',
   '                                 [--write <note,ask_secretary,prep>]',
-  '       warifuri key scope <device> [--guest ... | --clear]',
+  '       warifuri key add <device> --agent --write-profiles <a,b> [--hide <profile>] [--profiles <a,b>]',
+  '       warifuri key scope <device> [--guest ... | --agent ... | --clear]',
   '       warifuri key list',
   '       warifuri key revoke <device>',
   '       warifuri backup --dir <dir> [--keep 7]',
@@ -124,6 +127,11 @@ const USAGE = [
   '--write lists the writes it may make (none: --write ""; start, release and close may be',
   'added). --write-profiles lists the profiles whose tasks it may hold, close and write prep',
   'to; leave work out of it. key scope shows or changes it.',
+  'key add --agent makes a key for an agent that edits files on your own machine but is to be',
+  'kept from some profiles. In --write-profiles (required) it works as a key with no scope does:',
+  'places, start, close, update, tasks with no goal, and the hooks. A profile given with --hide',
+  'is not shown at all, titles included; neither is anything with no profile. It cannot change',
+  'settings or profiles, nor merge or forget people.',
   '',
   'serve listens on 127.0.0.1 unless --host says otherwise. Listening beyond this machine',
   'is your choice; the GitHub login and the device keys are then the only guard, so put',
@@ -292,7 +300,11 @@ function fail(err, what) {
 // none is given. --guest alone is the guest's defaults: every profile, nothing hidden, writes
 // note, ask_secretary and prep. Throws a usage message when a flag cannot be read.
 function scopeFromFlags(values) {
-  const named = values.guest || values.profiles !== undefined || values.hide !== undefined || values.write !== undefined || values['write-profiles'] !== undefined;
+  if (values.agent) {
+    if (values.guest) throw new Error('--agent and --guest do not go together');
+    if (values.write !== undefined) throw new Error('--agent takes no --write: its writes are fixed');
+  }
+  const named = values.agent || values.guest || values.profiles !== undefined || values.hide !== undefined || values.write !== undefined || values['write-profiles'] !== undefined;
   if (!named) return undefined;
   const list = (v) => v.split(',').map((x) => x.trim()).filter(Boolean);
   const hide = {};
@@ -302,6 +314,7 @@ function scopeFromFlags(values) {
     hide[profile.trim()] = items ? list(items) : [...HIDE_ITEMS];
   }
   return {
+    kind: values.agent ? 'agent' : undefined,
     profiles: values.profiles === undefined ? null : list(values.profiles),
     hide,
     write: values.write === undefined ? undefined : list(values.write),
@@ -309,11 +322,28 @@ function scopeFromFlags(values) {
   };
 }
 
+// A name misspelt in an agent's scope would show what was meant to be hidden, so a profile the
+// ledger does not know is said.
+function warnUnknownProfiles(ledger, scope) {
+  if (!isAgentScope(scope)) return;
+  for (const p of new Set([...Object.keys(scope.hide), ...scope.write_profiles, ...(scope.profiles ?? [])])) {
+    const { goals, places, people } = ledger.profileUsage(p);
+    if (!goals && !places && !people) process.stderr.write(`warifuri: warning: no goal, place or person has the profile ${p}; check its spelling\n`);
+  }
+}
+
 const defined = (obj) => Object.fromEntries(Object.entries(obj).filter(([, v]) => v !== undefined));
 
 // One line of a scope, for key list and key scope.
 function scopeLine(scope) {
   if (!scope) return 'no scope (an agent or the secretary: sees and writes everything)';
+  if (isAgentScope(scope)) {
+    return [
+      `profiles: ${scope.profiles ? scope.profiles.join(',') : 'all'}`,
+      `hide: ${Object.keys(scope.hide).join(',') || 'nothing'}`,
+      `write_profiles: ${scope.write_profiles.join(',')}`,
+    ].join('  ');
+  }
   const hidden = Object.entries(scope.hide).map(([p, items]) => `${p}=${items.join(',')}`);
   return [
     `profiles: ${scope.profiles ? scope.profiles.join(',') || '(none)' : 'all'}`,
@@ -335,6 +365,7 @@ function runKey(args) {
       options: {
         ...flagOptions('key'),
         guest: { type: 'boolean' },
+        agent: { type: 'boolean' },
         profiles: { type: 'string' },
         hide: { type: 'string', multiple: true },
         write: { type: 'string' },
@@ -379,12 +410,14 @@ function runKey(args) {
       const { key } = ledger.issueKey(name, { actor: 'cli' });
       const now = ledger.deviceScope(name);
       process.stdout.write(`key for ${name}:\n${key}\nThis key will not be shown again. Keep it in that device's settings.\n`);
-      if (now) process.stdout.write(`scope: ${scopeLine(now)}\n`);
+      warnUnknownProfiles(ledger, now);
+      if (now) process.stdout.write(`${isAgentScope(now) ? 'agent scope' : 'scope'}: ${scopeLine(now)}\n`);
     } else if (sub === 'scope') {
       if (values.clear) ledger.setDeviceScope(name, null, { actor: 'cli' });
       else if (scope !== undefined) ledger.setDeviceScope(name, defined(scope), { actor: 'cli' });
       else if (!ledger.listDevices().some((d) => d.name === name)) throw new LedgerError([`デバイス ${name} がありません`]);
-      process.stdout.write(`${name}  ${scopeLine(ledger.deviceScope(name))}\n`);
+      if (scope !== undefined) warnUnknownProfiles(ledger, ledger.deviceScope(name));
+      process.stdout.write(`${name}  ${isAgentScope(ledger.deviceScope(name)) ? 'agent  ' : ''}${scopeLine(ledger.deviceScope(name))}\n`);
     } else if (sub === 'revoke') {
       const out = ledger.revokeKey(name, { actor: 'cli' });
       const logins = out.oauth_tokens ? ` (and ${out.oauth_tokens} GitHub login token${out.oauth_tokens === 1 ? '' : 's'})` : '';
@@ -395,7 +428,7 @@ function runKey(args) {
       for (const d of rows) {
         const state = d.has_key ? 'key in use' : d.revoked_at ? `revoked ${d.revoked_at}` : 'no key';
         const seen = d.last_seen_at ? `  seen ${d.last_seen_at}` : '';
-        const scoped = d.scope ? `  [guest: ${scopeLine(d.scope)}]` : '';
+        const scoped = d.scope ? `  [${isAgentScope(d.scope) ? 'agent' : 'guest'}: ${scopeLine(d.scope)}]` : '';
         process.stdout.write(`${d.name}  added ${d.created_at}${seen}  (${state})${scoped}\n`);
       }
     }

@@ -202,6 +202,8 @@ The task check also needs a device key on this PC. On the server PC, run the fol
 warifuri key add <device name>
 ```
 
+To keep some profiles from the agents on this PC, see [the integration guide (Japanese)](integrations.md#一部のプロフィールを見せないエージェント).
+
 ## Secretary
 
 The secretary is an AI agent that runs task management and scheduling on a timer. It is off by default. What it does is described in [Usage](usage.md#3-秘書) (in Japanese).

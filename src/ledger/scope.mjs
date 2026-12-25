@@ -17,10 +17,29 @@
 //   is refused. Not set, holding and closing are refused altogether, and 下調べ goes as before
 //   (to any profile it sees in full). This is how work is kept out of a guest's hands while it
 //   still sees it (原則11): the ledger refuses, not the guest's prompt.
+//
+// { kind: 'agent', profiles, hide, write_profiles } is the other kind: an agent on the person's
+// own machine that edits files there, but is to be kept from some profiles. In write_profiles
+// (required) it works as a device without a scope does, with places, holds and the hooks. A
+// profile in hide is not seen at all, titles included, and so cannot be hidden in part. While
+// anything is hidden, what has no profile is not seen either, since it cannot be told from a
+// hidden one. Its write tools are always AGENT_WRITE_TOOLS. A scope with no kind is a guest's.
 
 export const HIDE_ITEMS = ['people', 'knowledge', 'details'];
 export const WRITE_TOOLS = ['note', 'ask_secretary', 'prep', 'start', 'release', 'close', 'create_task', 'add_check', 'ask_origin'];
 export const GUEST_WRITE = ['note', 'ask_secretary', 'prep'];
+export const AGENT_WRITE_TOOLS = [
+  'place', 'start', 'release', 'close', 'update', 'defer', 'wait', 'resume', 'reopen', 'create_task',
+  'prep', 'rate_prep', 'note', 'add_check', 'ask_secretary',
+];
+
+export const isAgentScope = (scope) => scope?.kind === 'agent';
+export const isGuestScope = (scope) => Boolean(scope) && !isAgentScope(scope);
+
+const nfc = (s) => s.trim().normalize('NFC');
+// Hiding matches loosely (width, case, spaces), so a near spelling of a hidden name is hidden too.
+const loose = (s) => s.normalize('NFKC').trim().toLowerCase();
+const hiddenFromAgent = (scope, profile) => Object.keys(scope.hide).some((p) => loose(p) === loose(profile));
 
 const isList = (v) => Array.isArray(v) && v.every((s) => typeof s === 'string' && s.trim() !== '');
 
@@ -28,8 +47,10 @@ const isList = (v) => Array.isArray(v) && v.every((s) => typeof s === 'string' &
 export function normalizeScope(input) {
   const problems = [];
   if (input === null || typeof input !== 'object' || Array.isArray(input)) return { problems: ['範囲は { profiles, hide, write, write_profiles } の形です'] };
-  const unknown = Object.keys(input).filter((k) => !['profiles', 'hide', 'write', 'write_profiles'].includes(k));
+  const unknown = Object.keys(input).filter((k) => !['kind', 'profiles', 'hide', 'write', 'write_profiles'].includes(k));
   if (unknown.length) problems.push(`範囲に知らない項目があります: ${unknown.join(', ')}`);
+  const kind = input.kind ?? null;
+  if (kind !== null && kind !== 'agent') problems.push(`範囲の種類(kind)は agent だけです(${kind})`);
   let profiles = null;
   if (input.profiles !== undefined && input.profiles !== null) {
     if (!isList(input.profiles)) problems.push('profiles はプロフィールの名前の一覧です');
@@ -51,7 +72,7 @@ export function normalizeScope(input) {
     }
   }
   let write = [...GUEST_WRITE];
-  if (input.write !== undefined && input.write !== null) {
+  if (kind !== 'agent' && input.write !== undefined && input.write !== null) {
     if (!Array.isArray(input.write) || !input.write.every((s) => typeof s === 'string')) problems.push('write は書き込みのツールの名前の一覧です');
     else {
       const bad = input.write.filter((w) => !WRITE_TOOLS.includes(w));
@@ -64,6 +85,22 @@ export function normalizeScope(input) {
     if (!Array.isArray(input.write_profiles) || !input.write_profiles.every((s) => typeof s === 'string' && s.trim() !== '')) {
       problems.push('write_profiles は、書いてよいプロフィールの名前の一覧です');
     } else writeProfiles = [...new Set(input.write_profiles.map((s) => s.trim()))];
+  }
+  if (kind === 'agent') {
+    const agent = {
+      kind,
+      profiles: profiles && [...new Set(profiles.map(nfc))],
+      hide: Object.fromEntries(Object.entries(hide).map(([p, items]) => [nfc(p), items])),
+      write: [...AGENT_WRITE_TOOLS],
+      write_profiles: [...new Set((writeProfiles ?? []).map(nfc))],
+    };
+    for (const [p, items] of Object.entries(agent.hide)) {
+      if (items.length < HIDE_ITEMS.length) problems.push(`エージェント向けの範囲では、伏せたプロフィールは題も見せません。${p} の一部だけを伏せることはできません`);
+    }
+    if (!agent.write_profiles.length) problems.push('エージェント向けの範囲には、書いてよいプロフィール(write_profiles)が1つ以上要ります');
+    const unseen = agent.write_profiles.filter((p) => !seesProfile(agent, p));
+    if (unseen.length) problems.push(`見せないプロフィールには書かせられません: ${unseen.join(', ')}`);
+    return problems.length ? { problems } : { scope: agent };
   }
   if (problems.length) return { problems };
   return { scope: { profiles, hide, write, write_profiles: writeProfiles } };
@@ -81,8 +118,17 @@ export function parseScope(text) {
   }
 }
 
-// Whether the scope lets the profile be seen at all (a null profile always is).
-export const seesProfile = (scope, profile) => !scope.profiles || profile === null || profile === undefined || scope.profiles.includes(profile);
+// Whether an agent's scope leaves anything out of its sight.
+export const hidesAny = (scope) => scope.profiles !== null || Object.keys(scope.hide).length > 0;
+
+// Whether the scope lets the profile be seen at all. A null profile always is by a guest, and by
+// an agent only when nothing is hidden from it.
+export function seesProfile(scope, profile) {
+  if (!isAgentScope(scope)) return guestSees(scope, profile);
+  if (typeof profile !== 'string' || profile === '') return !hidesAny(scope);
+  return !hiddenFromAgent(scope, profile) && (!scope.profiles || scope.profiles.includes(profile.normalize('NFC')));
+}
+const guestSees = (scope, profile) => !scope.profiles || profile === null || profile === undefined || scope.profiles.includes(profile);
 
 // Whether `what` of the profile is hidden (also true when the profile is not seen at all).
 export const hides = (scope, profile, what) =>
@@ -92,5 +138,6 @@ export const hides = (scope, profile, what) =>
 // in write_profiles that it sees in full. A task with no profile never may, nor anything when
 // write_profiles is not set.
 export const writesProfile = (scope, profile) =>
-  Array.isArray(scope.write_profiles) && typeof profile === 'string' && scope.write_profiles.includes(profile) &&
+  Array.isArray(scope.write_profiles) && typeof profile === 'string' &&
+  scope.write_profiles.includes(isAgentScope(scope) ? profile.normalize('NFC') : profile) &&
   seesProfile(scope, profile) && !hides(scope, profile, 'details');
