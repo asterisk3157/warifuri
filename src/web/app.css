@@ -272,6 +272,9 @@ a.wf-nav-item:hover { background-color: rgba(58,130,190,.08); color: var(--ink);
 .wf-btn:hover { background-color: var(--hover); }
 .wf-btn-sq { width: 34px; height: 34px; padding: 0; font-size: 17px; }
 .wf-btn-line { font-size: 15px; font-weight: 600; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 6px 14px; cursor: pointer; text-decoration: none; }
+.wf-tell { display: flex; flex-direction: column; gap: 12px; padding: 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); box-shadow: 0 1px 2px rgba(0,0,0,.04); font-size: 15px; text-align: left; }
+.wf-tell p { margin: 0; line-height: 1.6; overflow-wrap: anywhere; }
+.wf-tell-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; line-height: 1.5; color: var(--sub); }
 .wf-btn-line:hover { color: var(--ink); background-color: var(--hover); }
 .wf-btn-small { font-size: 13px; }
 .wf-btn-primary { font-size: 15px; font-weight: 600; color: var(--on-accent); background: var(--accent-fill); border: none; border-radius: 6px; padding: 8px 18px; cursor: pointer; }
@@ -523,6 +526,13 @@ button.wf-row:hover { background-color: rgba(58,130,190,.05); }
 .wf-place-path > * { overflow-wrap: anywhere; }
 .wf-place-inner summary { cursor: pointer; padding: 6px 0; font-size: 14px; color: var(--accent); }
 .wf-place-inner .wf-place { padding: 10px 0 10px 16px; }
+.wf-place-issue { border-top: 1px solid var(--hair); font-size: 15px; }
+.wf-place-issue summary { cursor: pointer; display: flex; justify-content: space-between; gap: 12px; padding: 13px 20px; font-weight: 600; }
+.wf-place-issue summary::after { content: '›'; color: var(--sub); }
+.wf-place-issue[open] summary::after { transform: rotate(90deg); }
+.wf-place-issue summary > :last-child { margin-left: auto; font-weight: 400; }
+.wf-place-issue ul { margin: 0; padding: 0 20px 12px 38px; display: flex; flex-direction: column; gap: 6px; overflow-wrap: anywhere; }
+.wf-place-issue .wf-tell { margin: 0 20px 16px; }
 .wf-idle-toggle { align-self: flex-start; margin-top: 12px; }
 .wf-cols-secrets, .wf-row-secrets { grid-template-columns: minmax(120px, 1fr) minmax(130px, 1fr) minmax(120px, 1fr) minmax(110px, .8fr); }
 .wf-cols-autonomy, .wf-row-autonomy { grid-template-columns: minmax(180px, 1.6fr) minmax(150px, 1fr) 90px 70px; }

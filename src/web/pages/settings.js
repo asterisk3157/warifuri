@@ -1,8 +1,8 @@
 // 設定: the sidebar becomes the list of settings, with 戻る. The profile is the one thing the
 // Web screens write.
 
-import { h, icon, skel, soonBadge, githubIcon, profileChip, ago, ymd } from '../ui.js';
-import { placesByProfile, shortPath } from '../places.js';
+import { h, icon, skel, soonBadge, githubIcon, profileChip, ago, ymd, askCard } from '../ui.js';
+import { placesByProfile, placeIssues, shortPath } from '../places.js';
 
 const SECTIONS = {
   profile: 'プロフィール',
@@ -305,6 +305,26 @@ function table(title, count, kind, heads, rows, empty) {
 // A place with no work for this many days is put away until it is asked for.
 const IDLE_DAYS = 30;
 
+// What to look at first, with the words that ask an agent to put it right.
+const ISSUES = {
+  no_path: ['どのデバイスにもパスがない', '今も使うものは place でこのデバイスのパスを登録し、使わないものは教えてください'],
+  no_profile: ['プロフィールがない', '中身を見て、合うプロフィールの案を出してください。了承したら place で登録してください'],
+  same_name: ['同じ名前が2つ以上ある', '中身を見て、見分けられる名前の案を出してください。了承したら place で直してください'],
+};
+
+function placesCheck(st) {
+  const issues = placeIssues(st.places);
+  if (!issues.length) return null;
+  return h('section', { class: 'wf-surface wf-table' },
+    h('div', { class: 'wf-table-head' }, h('h2', { text: '確認が必要な作業フォルダ' })),
+    ...issues.map(({ kind, places }) => {
+      const [title, ask] = ISSUES[kind];
+      return folded(kind, 'wf-place-issue', h('summary', {}, h('span', { text: title }), h('span', { class: 'wf-muted', text: `${places.length}件` })),
+        h('ul', {}, ...places.map((p) => h('li', {}, h('b', { text: p.name }), p.paths.length ? h('span', { class: 'wf-mono', text: ` ${p.paths.map((x) => `${x.device}: ${shortPath(x.path)}`).join('、')}` }) : null))),
+        askCard(`warifuri の次の作業フォルダは、${title}状態です。${ask}: ${places.map((p) => `${p.name}（${p.id}）`).join('、')}`));
+    }));
+}
+
 function placesSection(st, ctx) {
   const idleBefore = ctx.now.getTime() - IDLE_DAYS * 86_400_000;
   const idle = (p) => !p.last_active_at || Date.parse(p.last_active_at) < idleBefore;
@@ -316,6 +336,7 @@ function placesSection(st, ctx) {
     p.inner.length ? folded(p.id, 'wf-place-inner', h('summary', { text: `この中の作業フォルダ ${p.inner.length}件` }), ...p.inner.map((q) => h('div', { class: 'wf-place' }, line(q), ...paths(q)))) : null);
   const count = (g) => g.places.reduce((n, p) => n + 1 + p.inner.length, 0);
   return [
+    placesCheck(st),
     st.places.length ? null : table('作業フォルダ', '0件', 'places', [], [], 'まだ作業フォルダがありません。エージェントに「このフォルダを作業フォルダに登録して」と頼むと、ここに出ます'),
     ...groups.map((g) => h('section', { class: 'wf-surface wf-table' },
       h('div', { class: 'wf-table-head' }, h('h2', {}, profileChip(g.profile, st.profiles, 16)), h('span', { class: 'wf-muted', text: `${count(g)}件` })),

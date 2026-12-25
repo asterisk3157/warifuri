@@ -28,3 +28,21 @@ export function placesByProfile(places) {
 
 // A path with the home directory as ~, the way a shell shows it.
 export const shortPath = (p) => p.replace(/^(\/Users\/[^/]+|\/home\/[^/]+|[A-Za-z]:\\Users\\[^\\]+)(?=[\\/]|$)/, '~');
+
+// What to look at first: only what an agent can put right with the place tool.
+// [{ kind, places }]: no_path (on no device), no_profile, same_name (two or more of one name and
+// profile). A place with no path is told as that alone.
+export function placeIssues(places) {
+  const noPath = places.filter((p) => !p.paths.length);
+  const rest = places.filter((p) => p.paths.length);
+  const by = new Map();
+  for (const p of rest) {
+    const key = JSON.stringify([p.name.normalize('NFC'), p.profile ?? null]);
+    by.set(key, [...(by.get(key) ?? []), p]);
+  }
+  return [
+    { kind: 'no_path', places: noPath },
+    { kind: 'no_profile', places: rest.filter((p) => !p.profile) },
+    { kind: 'same_name', places: [...by.values()].filter((l) => l.length > 1).flat() },
+  ].filter((x) => x.places.length);
+}

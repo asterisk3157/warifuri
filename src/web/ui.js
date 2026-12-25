@@ -181,3 +181,20 @@ export function profileChip(name, colors, size = 13) {
 export function tint(hex) {
   return `color-mix(in srgb, ${hex} var(--tint-share), var(--surface))`;
 }
+
+// Words to hand to an agent, with a button that copies them: the person looks, the agent changes.
+// The words are shown whole, so they can be copied by hand where the clipboard is not allowed.
+export function askCard(text) {
+  const button = h('button', {
+    type: 'button', class: 'wf-btn-line wf-btn-small', text: 'コピー',
+    onclick: async () => {
+      try {
+        await navigator.clipboard.writeText(text);
+        button.textContent = 'コピーしました';
+      } catch {
+        button.textContent = 'コピーできませんでした';
+      }
+    },
+  });
+  return h('div', { class: 'wf-tell' }, h('span', { class: 'wf-tell-head' }, h('span', { text: 'エージェントに頼む文' }), button), h('p', { text }));
+}
