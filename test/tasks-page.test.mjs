@@ -2,7 +2,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { lead, progress, orderGoals, splitChart } from '../src/web/pages/tasks.js';
+import { lead, progress, orderGoals, splitChart, listOrder } from '../src/web/pages/tasks.js';
 
 test('lead: the first sentence, up to a line break, at most 80 characters, and the rest', () => {
   assert.deepEqual(lead('予稿を出している。経緯: 打ち合わせで決めた。'), { head: '予稿を出している。', rest: '経緯: 打ち合わせで決めた。' });
@@ -38,4 +38,15 @@ test('splitChart: tasks joined by an order go to the chart, the rest side by sid
   const { linked, alone } = splitChart(tasks);
   assert.deepEqual(linked.map((t) => t.id), ['b', 'a']);
   assert.deepEqual(alone.map((t) => t.id), ['d', 'e', 'c']);
+});
+
+test('listOrder: on a phone, the open tasks in the order they are done, then those on their own, the done ones last', () => {
+  const tasks = [
+    { id: 'c', state: 'ready', after: ['b'] },
+    { id: 'alone', state: 'waiting', after: [] },
+    { id: 'b', state: 'running', after: ['a'] },
+    { id: 'a', state: 'done', after: [] },
+  ];
+  assert.deepEqual(listOrder(tasks).map((t) => t.id), ['b', 'c', 'alone', 'a']);
+  assert.deepEqual(listOrder([]), []);
 });

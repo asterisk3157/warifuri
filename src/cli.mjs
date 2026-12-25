@@ -92,7 +92,7 @@ const USAGE = [
   '       warifuri import <snapshot.json> [--actor <name>]',
   '       warifuri key add <device> [--guest] [--profiles <a,b>] [--hide <profile>[=people,knowledge,details]]',
   '                                 [--write <note,ask_secretary,prep>]',
-  '       warifuri key add <device> --agent --write-profiles <a,b> [--hide <profile>] [--profiles <a,b>]',
+  '       warifuri key add <device> --agent --write-profiles <a,b> [--hide <profile>] [--profiles <a,b>] [--network]',
   '       warifuri key scope <device> [--guest ... | --agent ... | --clear]',
   '       warifuri key list',
   '       warifuri key revoke <device>',
@@ -134,7 +134,8 @@ const USAGE = [
   'kept from some profiles. In --write-profiles (required) it works as a key with no scope does:',
   'places, start, close, update, tasks with no goal, and the hooks. A profile given with --hide',
   'is not shown at all, titles included; neither is anything with no profile. It cannot change',
-  'settings or profiles, nor merge or forget people.',
+  'settings or profiles, nor merge or forget people. --network lets it read and change the map of',
+  'the home network too, which is shown whole, whatever is hidden.',
   '',
   'serve listens on 127.0.0.1 unless --host says otherwise. Listening beyond this machine',
   'is your choice; the GitHub login and the device keys are then the only guard, so put',
@@ -308,7 +309,7 @@ function scopeFromFlags(values) {
   if (values.agent) {
     if (values.guest) throw new Error('--agent and --guest do not go together');
     if (values.write !== undefined) throw new Error('--agent takes no --write: its writes are fixed');
-  }
+  } else if (values.network) throw new Error('--network goes with --agent alone');
   const named = values.agent || values.guest || values.profiles !== undefined || values.hide !== undefined || values.write !== undefined || values['write-profiles'] !== undefined;
   if (!named) return undefined;
   const list = (v) => v.split(',').map((x) => x.trim()).filter(Boolean);
@@ -320,6 +321,7 @@ function scopeFromFlags(values) {
   }
   return {
     kind: values.agent ? 'agent' : undefined,
+    network: values.network,
     profiles: values.profiles === undefined ? null : list(values.profiles),
     hide,
     write: values.write === undefined ? undefined : list(values.write),
@@ -347,6 +349,7 @@ function scopeLine(scope) {
       `profiles: ${scope.profiles ? scope.profiles.join(',') : 'all'}`,
       `hide: ${Object.keys(scope.hide).join(',') || 'nothing'}`,
       `write_profiles: ${scope.write_profiles.join(',')}`,
+      ...(scope.network ? ['network: yes'] : []),
     ].join('  ');
   }
   const hidden = Object.entries(scope.hide).map(([p, items]) => `${p}=${items.join(',')}`);
@@ -371,6 +374,7 @@ function runKey(args) {
         ...flagOptions('key'),
         guest: { type: 'boolean' },
         agent: { type: 'boolean' },
+        network: { type: 'boolean' },
         profiles: { type: 'string' },
         hide: { type: 'string', multiple: true },
         write: { type: 'string' },
