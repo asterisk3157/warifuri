@@ -62,13 +62,19 @@ const DATA = {
 };
 const ids = (x) => [x.goals.map((g) => [g.id, g.shown.map((t) => t.id)]), x.unassigned.map((t) => t.id)];
 
-test('narrow: closed tasks and goals with nothing open left are hidden until asked for; one profile, one device', () => {
+test('narrow: closed tasks and goals with nothing open left are hidden until asked for; one profile, one device, one state', () => {
   assert.deepEqual(ids(narrow(DATA)), [[['app', ['a2']], ['new', []]], ['u1']]);
   assert.deepEqual(ids(narrow(DATA, { done: true })), [[['app', ['a1', 'a2']], ['old', ['o1']], ['new', []]], ['u1', 'u2']]);
   assert.deepEqual(ids(narrow(DATA, { profile: '研究' })), [[], ['u1']]);
   assert.deepEqual(ids(narrow(DATA, { profile: '' })), [[['new', []]], []]);
   assert.deepEqual(ids(narrow(DATA, { device: 'laptop' })), [[['app', ['a2']]], []]);
   assert.deepEqual(ids(narrow(DATA, { device: '' })), [[], ['u1']]);
+  assert.deepEqual(ids(narrow(DATA, { state: 'waiting' })), [[], ['u1']]);
+  assert.deepEqual(ids(narrow(DATA, { state: 'done' })), [[], []]);
+  assert.deepEqual(ids(narrow(DATA, { state: 'done', device: 'desk', done: true })), [[['app', ['a1']]], ['u2']]);
+  // Ready with an open task before it is 順番待ち, not 着手可能.
+  const next = { goals: [], unassigned: [task('n1', 'ready'), task('n2', 'ready', null, { blocked: true })] };
+  assert.deepEqual([ids(narrow(next, { state: 'ready' })), ids(narrow(next, { state: 'blocked' }))], [[[], ['n1']], [[], ['n2']]]);
   // The goal keeps all its tasks, so its progress stays the same.
   assert.equal(progress(narrow(DATA).goals[0].tasks).done, 1);
 });

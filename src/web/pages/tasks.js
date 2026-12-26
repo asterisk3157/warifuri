@@ -8,7 +8,7 @@
 // view, and every scroll box and control has a data key, so a redraw keeps them. While the
 // panel is open the page is not drawn again (busy), so the panel stays as it is.
 //
-// Under the counts: which profile and device to show, and how to order. By goal is the usual
+// Over the counts: which profile, device and state to show, and how to order. By goal is the usual
 // one; by due, profile or device, the same tasks are listed without their goals. Closed tasks,
 // and goals with nothing open left, are out of sight until they are asked for.
 
@@ -19,6 +19,7 @@ const view = {
   filter: null, // a key of FILTERS, or null
   profile: null, // the profile shown alone ('' for none), or null for all
   device: null, // the device shown alone ('' for none), or null for all
+  state: null, // the state shown alone (a key of STATE), or null for all
   by: 'goal', // a key of ORDERS
   done: false, // whether closed tasks are shown too
   sel: null, // the id of the task shown in the panel
@@ -68,19 +69,21 @@ const hit = (t, today) => {
 const ORDERS = [['goal', 'ゴールごと'], ['due', '期限順'], ['profile', 'プロフィール別'], ['device', 'デバイス別']];
 const NO_PROFILE = 'プロフィールなし';
 const NO_DEVICE = 'デバイスなし';
+// The states in the order of their choices.
+const STATES = ['running', 'ready', 'blocked', 'waiting', 'deferred', 'done', 'discarded'];
 const deviceOf = (t) => t.device?.name ?? '';
 const byDue = (a, b) => (dueDay(a.due)?.getTime() ?? Infinity) - (dueDay(b.due)?.getTime() ?? Infinity) || 0;
 const byName = (a, b) => Number(a === '') - Number(b === '') || a.localeCompare(b, 'ja');
 
 // What the choices at the top leave of the goals and the loose tasks. A goal's shown are the
 // tasks to draw (its tasks stay whole, for the progress); a goal left with nothing goes, unless
-// it has no tasks at all and no device is asked for.
-export function narrow({ goals, unassigned }, { profile = null, device = null, done = false } = {}) {
-  const keep = (t) => (done || isOpen(t)) && (device === null || deviceOf(t) === device);
+// it has no tasks at all and no device or state is asked for.
+export function narrow({ goals, unassigned }, { profile = null, device = null, state = null, done = false } = {}) {
+  const keep = (t) => (done || isOpen(t)) && (device === null || deviceOf(t) === device) && (state === null || shown(t) === state);
   const mine = (x) => profile === null || (x.profile ?? '') === profile;
   return {
     goals: goals.filter(mine).map((g) => ({ ...g, shown: g.tasks.filter(keep) }))
-      .filter((g) => g.shown.length || (!g.tasks.length && device === null)),
+      .filter((g) => g.shown.length || (!g.tasks.length && device === null && state === null)),
     unassigned: unassigned.filter((t) => mine(t) && keep(t)),
   };
 }
@@ -363,10 +366,10 @@ function band(open, today, ctx) {
     }).filter(Boolean));
 }
 
-// Which profile and device, how to order, and whether closed tasks are shown. Each choice says
+// Which profile, device and state, how to order, and whether closed tasks are shown. Each choice says
 // how many tasks it would show, with the other choices as they are.
 function controls(data, ctx) {
-  const { profile, device, done } = view;
+  const { profile, device, state, done } = view;
   const tally = (choice, keyOf, now) => {
     const n = new Map(now === null ? [] : [[now, 0]]);
     const left = narrow(data, choice);
@@ -378,16 +381,17 @@ function controls(data, ctx) {
     h('select', { data: { key }, onchange: (e) => { set(e.currentTarget.value); view.peek.clear(); ctx.rerender(); } },
       ...options.map(([v, text]) => h('option', { value: v, selected: v === value, text }))));
   // '*' is all; a name is written after '=', so none ('') has a value of its own.
-  const only = (key, label, list, none, now, set) => pick(key, label,
-    [['*', 'すべて'], ...list.map(([k, n]) => [`=${k}`, `${k || none} ${n}件`])], now === null ? '*' : `=${now}`, (v) => set(v === '*' ? null : v.slice(1)));
+  const only = (key, label, list, say, now, set) => pick(key, label,
+    [['*', 'すべて'], ...list.map(([k, n]) => [`=${k}`, `${say(k)} ${n}件`])], now === null ? '*' : `=${now}`, (v) => set(v === '*' ? null : v.slice(1)));
   const all = narrow(data, { profile, device, done: true });
   const closed = [...all.goals.flatMap((g) => g.shown), ...all.unassigned].filter((t) => !isOpen(t)).length;
   return h('div', { class: 'wf-tk-ctl' },
-    only('pick-profile', 'プロフィール', tally({ device, done }, (t, g) => (g ?? t).profile ?? '', profile), NO_PROFILE, profile, (v) => { view.profile = v; }),
-    only('pick-device', 'デバイス', tally({ profile, done }, deviceOf, device), NO_DEVICE, device, (v) => { view.device = v; }),
+    only('pick-profile', 'プロフィール', tally({ device, state, done }, (t, g) => (g ?? t).profile ?? '', profile), (k) => k || NO_PROFILE, profile, (v) => { view.profile = v; }),
+    only('pick-device', 'デバイス', tally({ profile, state, done }, deviceOf, device), (k) => k || NO_DEVICE, device, (v) => { view.device = v; }),
+    only('pick-state', '状態', tally({ profile, device, done }, shown, state).sort(([a], [b]) => STATES.indexOf(a) - STATES.indexOf(b)), (k) => STATE[k] ?? k, state, (v) => { view.state = v; }),
     pick('pick-by', '並べ替え', ORDERS, view.by, (v) => { view.by = v; }),
     h('label', { class: 'wf-tk-closed' },
-      h('input', { type: 'checkbox', checked: done, data: { key: 'show-done' }, onchange: (e) => { view.done = e.currentTarget.checked; ctx.rerender(); } }),
+      h('input', { type: 'checkbox', checked: done, data: { key: 'show-done' }, onchange: (e) => { view.done = e.currentTarget.checked; if (!view.done && CLOSED.has(view.state)) view.state = null; ctx.rerender(); } }),
       h('span', { text: '完了したタスクも表示' }), h('span', { class: 'wf-tk-count-n', text: `${closed}件` })));
 }
 
@@ -402,7 +406,7 @@ function goalSection(g, today, ctx, colors) {
   // Every goal starts folded and opens when its head is pressed. With a filter on, the goals
   // with something it counts open (unless finished); the rest fold and go to the end.
   const away = Boolean(view.filter) && !hits;
-  const shut = away ? !view.peek.has(g.id) : folded(g, !g.part && (finished || !(view.filter || view.device !== null)));
+  const shut = away ? !view.peek.has(g.id) : folded(g, !g.part && (finished || !(view.filter || view.device !== null || view.state !== null)));
   const d = real && dueDay(g.due) ? daysFrom(today, dueDay(g.due)) : null;
   const key = `ghead-${g.id}`;
   const body = `gbody-${g.id}`;
@@ -521,6 +525,7 @@ function toGoal(g) {
   view.by = 'goal';
   if (view.profile !== null && view.profile !== (g.profile ?? '')) view.profile = null;
   if (view.device !== null && !g.tasks.some((t) => deviceOf(t) === view.device)) view.device = null;
+  if (view.state !== null && !g.tasks.some((t) => shown(t) === view.state)) view.state = null;
   if (!g.tasks.some(isOpen)) view.done = true;
   view.fold.set(g.id, false);
   view.opener = `ghead-${g.id}`;
