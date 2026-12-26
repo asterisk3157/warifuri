@@ -400,16 +400,30 @@ a.wf-nav-item:hover { background-color: rgba(58,130,190,.08); color: var(--ink);
 .wf-tk-dev svg { flex: none; }
 .wf-tk-dev-now { color: var(--accent); font-weight: 600; }
 .wf-tk-gprof { font-size: 13px; color: var(--sub); }
-.wf-tk-ctl { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; flex: none; }
-.wf-tk-pick { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 14px; color: var(--sub); }
-.wf-tk-pick select { font: inherit; font-size: 15px; color: var(--ink); background: var(--surface); border: 1px solid var(--off); border-radius: 6px; padding: 6px 8px; min-width: 0; max-width: 220px; }
-.wf-tk-closed { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; color: var(--sub); cursor: pointer; }
-.wf-tk-closed input { width: 18px; height: 18px; margin: 0; accent-color: var(--accent); }
-.wf-tk-counts { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; flex: none; }
-.wf-tk-count { display: inline-flex; align-items: baseline; gap: 6px; padding: 5px 12px; border: none; border-radius: 999px; background: transparent; color: var(--sub); cursor: pointer; font: inherit; font-size: 14px; }
-.wf-tk-count:hover { color: var(--ink); background: var(--hover); }
-.wf-tk-count[aria-pressed="true"] { color: var(--ink); background: var(--fill); }
-.wf-tk-count:focus-visible, .wf-tk-ghead:focus-visible, .wf-node:focus-visible { outline: 2px solid var(--pastel); outline-offset: 2px; }
+.wf-tk-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; flex: none; }
+.wf-tk-counts button { display: inline-flex; align-items: center; gap: 6px; }
+.wf-tk-ctl { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+.wf-tk-pick { position: relative; display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 220px; box-sizing: border-box; height: 36px; padding: 0 12px; font: inherit; font-size: 14px; white-space: nowrap; color: var(--ink); background: var(--surface); border: 1px solid var(--surface-line); border-radius: 10px; cursor: pointer; }
+.wf-tk-pick > svg { flex: none; color: var(--sub); }
+.wf-tk-pick-text { overflow: hidden; text-overflow: ellipsis; }
+.wf-tk-pick:hover { background: var(--hover); }
+.wf-tk-pick-on { color: var(--accent); font-weight: 600; background: var(--tint); border-color: var(--tint-line); }
+.wf-tk-pick-on:hover { background: var(--tint-hover); }
+.wf-tk-pick-on > svg, .wf-tk-pick-on .wf-tk-count-n { color: inherit; }
+.wf-tk-pick select { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0; border: 0; opacity: 0; font: inherit; font-size: 16px; cursor: pointer; }
+.wf-tk-pick:has(select:focus-visible), button.wf-tk-pick:focus-visible { outline: 2px solid var(--pastel); outline-offset: 2px; }
+/* The list in the look of the app, where the browser can; a phone keeps its own. */
+@supports (appearance: base-select) {
+  @media (hover: hover) and (pointer: fine) {
+    .wf-tk-pick select, .wf-tk-pick select::picker(select) { appearance: base-select; }
+    .wf-tk-pick select::picker(select) { margin-top: 6px; min-width: 180px; padding: 6px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--ink); box-shadow: 0 8px 28px rgba(0,0,0,.16); font-size: 14px; font-weight: 400; }
+    .wf-tk-pick option { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 6px; cursor: pointer; }
+    .wf-tk-pick option:hover, .wf-tk-pick option:focus-visible { background: var(--hover); outline: none; }
+    .wf-tk-pick option:checked { color: var(--accent); font-weight: 600; background: var(--tint); }
+    .wf-tk-pick option::checkmark { display: none; }
+  }
+}
+.wf-tk-ghead:focus-visible, .wf-node:focus-visible { outline: 2px solid var(--pastel); outline-offset: 2px; }
 .wf-tk-count-n { font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; }
 .wf-tk-n-red, .wf-tk-gleft.wf-tk-n-red { color: var(--red); }
 .wf-tk-main { flex: 1 1 0; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; }
@@ -969,7 +983,6 @@ button.wf-row:hover { background-color: rgba(58,130,190,.05); }
   .wf-tk-ghead { padding: 12px 14px; }
   .wf-tk-gbody { padding: 0 14px 14px; }
   .wf-tk-gmeta { margin-left: 0; }
-  .wf-tk-count { min-width: 0; flex: 1 1 calc(50% - 5px); box-sizing: border-box; }
   .wf-tk-panel { width: 100vw; padding: 0 16px 24px; }
   .wf-week { height: 70vh; }
   .wf-sec { flex: none; height: 85vh; position: relative; }

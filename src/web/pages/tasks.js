@@ -8,7 +8,7 @@
 // view, and every scroll box and control has a data key, so a redraw keeps them. While the
 // panel is open the page is not drawn again (busy), so the panel stays as it is.
 //
-// Over the counts: which profile, device and state to show, and how to order. By goal is the usual
+// Beside the counts: which profile, device and state to show, and how to order. By goal is the usual
 // one; by due, profile or device, the same tasks are listed without their goals. Closed tasks,
 // and goals with nothing open left, are out of sight until they are asked for.
 
@@ -354,20 +354,24 @@ function taskList(tasks, today, ctx, own) {
 // The counts at the top, as one quiet row of words; each one lifts what it counts in the charts.
 // A count of none is left out (unless it is the one on), so the row says only what is there.
 function band(open, today, ctx) {
-  return h('div', { class: 'wf-tk-counts', role: 'group', 'aria-label': '絞り込み' },
+  return h('div', { class: 'wf-seg wf-tk-counts', role: 'group', 'aria-label': '絞り込み' },
     ...FILTERS.map((f) => {
       const n = open.filter((t) => f.keep(t, today)).length;
       const on = view.filter === f.key || (f.key === 'all' && !view.filter);
       if (!n && !on) return null;
       return h('button', {
-        type: 'button', class: 'wf-tk-count', 'aria-pressed': String(on), data: { key: `count-${f.key}` },
+        type: 'button', 'aria-pressed': String(on), data: { key: `count-${f.key}` },
         onclick: () => { view.filter = f.key === 'all' || view.filter === f.key ? null : f.key; view.peek.clear(); ctx.rerender(); },
-      }, h('span', { class: 'wf-tk-count-label', text: f.label }), h('span', { class: ['wf-tk-count-n', f.key === 'over' && 'wf-tk-n-red'], text: String(n) }));
+      }, f.label, h('span', { class: ['wf-tk-count-n', f.key === 'over' && 'wf-tk-n-red'], text: String(n) }));
     }).filter(Boolean));
 }
 
+const stroke = (d) => s('svg', { viewBox: '0 0 16 16', width: 14, height: 14, 'aria-hidden': 'true', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.6, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }, s('path', { d }));
+const chevron = () => stroke('m4 6 4 4 4-4');
+
 // Which profile, device and state, how to order, and whether closed tasks are shown. Each choice says
-// how many tasks it would show, with the other choices as they are.
+// how many tasks it would show, with the other choices as they are. A button says what it is
+// for, or what was chosen; the select itself lies over it, unseen, for its list and the keys.
 function controls(data, ctx) {
   const { profile, device, state, done } = view;
   const tally = (choice, keyOf, now) => {
@@ -377,22 +381,24 @@ function controls(data, ctx) {
     for (const t of left.unassigned) n.set(keyOf(t, null), (n.get(keyOf(t, null)) ?? 0) + 1);
     return [...n].sort(([a], [b]) => byName(a, b));
   };
-  const pick = (key, label, options, value, set) => h('label', { class: 'wf-tk-pick' }, h('span', { text: label }),
-    h('select', { data: { key }, onchange: (e) => { set(e.currentTarget.value); view.peek.clear(); ctx.rerender(); } },
+  const pick = (key, label, options, value, set, chosen, icon = null) => h('span', { class: ['wf-tk-pick', chosen !== null && 'wf-tk-pick-on'] },
+    icon, h('span', { class: 'wf-tk-pick-text', 'aria-hidden': 'true', text: chosen ?? (options.find(([v]) => v === value && v !== '*')?.[1] ?? label) }), chevron(),
+    h('select', { 'aria-label': label, data: { key }, onchange: (e) => { set(e.currentTarget.value); view.peek.clear(); ctx.rerender(); } },
       ...options.map(([v, text]) => h('option', { value: v, selected: v === value, text }))));
   // '*' is all; a name is written after '=', so none ('') has a value of its own.
   const only = (key, label, list, say, now, set) => pick(key, label,
-    [['*', 'すべて'], ...list.map(([k, n]) => [`=${k}`, `${say(k)} ${n}件`])], now === null ? '*' : `=${now}`, (v) => set(v === '*' ? null : v.slice(1)));
+    [['*', 'すべて'], ...list.map(([k, n]) => [`=${k}`, `${say(k)} ${n}件`])], now === null ? '*' : `=${now}`, (v) => set(v === '*' ? null : v.slice(1)), now === null ? null : say(now));
   const all = narrow(data, { profile, device, done: true });
   const closed = [...all.goals.flatMap((g) => g.shown), ...all.unassigned].filter((t) => !isOpen(t)).length;
   return h('div', { class: 'wf-tk-ctl' },
     only('pick-profile', 'プロフィール', tally({ device, state, done }, (t, g) => (g ?? t).profile ?? '', profile), (k) => k || NO_PROFILE, profile, (v) => { view.profile = v; }),
     only('pick-device', 'デバイス', tally({ profile, state, done }, deviceOf, device), (k) => k || NO_DEVICE, device, (v) => { view.device = v; }),
     only('pick-state', '状態', tally({ profile, device, done }, shown, state).sort(([a], [b]) => STATES.indexOf(a) - STATES.indexOf(b)), (k) => STATE[k] ?? k, state, (v) => { view.state = v; }),
-    pick('pick-by', '並べ替え', ORDERS, view.by, (v) => { view.by = v; }),
-    h('label', { class: 'wf-tk-closed' },
-      h('input', { type: 'checkbox', checked: done, data: { key: 'show-done' }, onchange: (e) => { view.done = e.currentTarget.checked; if (!view.done && CLOSED.has(view.state)) view.state = null; ctx.rerender(); } }),
-      h('span', { text: '完了したタスクも表示' }), h('span', { class: 'wf-tk-count-n', text: `${closed}件` })));
+    h('button', {
+      type: 'button', class: ['wf-tk-pick', done && 'wf-tk-pick-on'], 'aria-pressed': String(done), title: '完了したタスクも表示', data: { key: 'show-done' },
+      onclick: () => { view.done = !done; if (!view.done && CLOSED.has(view.state)) view.state = null; ctx.rerender(); },
+    }, stroke('M3 8.5 6.5 12 13 4.5'), '完了も表示', h('span', { class: 'wf-tk-count-n', text: String(closed) })),
+    pick('pick-by', '並べ替え', ORDERS, view.by, (v) => { view.by = v; }, null, stroke('M5 3v10M2.5 10.5 5 13l2.5-2.5M11 13V3M8.5 5.5 11 3l2.5 2.5')));
 }
 
 const folded = (g, auto) => (view.fold.has(g.id) ? view.fold.get(g.id) : auto);
@@ -615,7 +621,7 @@ function render(data, ctx) {
   const sections = view.by === 'goal' ? [...goals, ...(left.unassigned.length ? [loose] : [])]
     : groupTasks(shownItems, view.by).map(({ key, tasks }) => ({ id: `${view.by}-${key}`, part: view.by, title: titles[view.by](key), profile: view.by === 'profile' ? key : null, outcome: null, due: null, tasks, shown: tasks }));
   return h('div', { class: 'wf-page-tasks' }, header, ctx.banner(),
-    controls(data, ctx), band(open, today, ctx),
+    h('div', { class: 'wf-tk-top' }, band(open, today, ctx), controls(data, ctx)),
     h('div', { class: 'wf-tk-main', data: { scroll: 'tasks-main' } },
       ...sections.map((g) => goalSection(g, today, c, colors)),
       sections.length ? null : h('div', { class: 'wf-surface wf-big-empty', text: '条件に合うタスクはありません' })),
@@ -623,12 +629,11 @@ function render(data, ctx) {
 }
 
 function skeleton(ctx) {
-  const count = () => h('div', { class: 'wf-tk-count' }, skel('64px', '14px'));
   const goal = () => h('section', { class: 'wf-tk-goal' },
     h('div', { class: 'wf-tk-ghead' }, skel('40%', '18px')),
     h('div', { class: 'wf-tk-gbody' }, skel('60%', '14px'), skel('100%', '120px', { borderRadius: '10px' })));
   return h('div', { class: 'wf-page-tasks' }, ctx.head('タスク'), ctx.banner(),
-    h('div', { class: 'wf-tk-counts', 'aria-busy': 'true' }, count(), count(), count(), count()),
+    h('div', { class: 'wf-tk-top', 'aria-busy': 'true' }, skel('260px', '40px', { borderRadius: '10px' })),
     h('div', { class: 'wf-tk-main', 'aria-busy': 'true' }, goal(), goal()));
 }
 
