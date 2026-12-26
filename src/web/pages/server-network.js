@@ -1,10 +1,11 @@
-// 構成図, a tab of サーバー: the map of the home network as boxes and lines (netmap.js), the details
-// of the box picked, and a form that replaces the map as JSON. A phone gets the boxes one under
-// another instead, with the details in place. The map is the person's data, read
-// from the ledger; agents change it with the network tool.
+// 構成図, a tab of サーバー: the map of the home network as blocks with icons and the lines between
+// them (netmap.js), and the details of the block picked (beside it; on a phone in a sheet from the
+// bottom). It is only shown here: the map is the person's data, read from the ledger, and agents
+// change it with the network tool.
 
-import { h, s, hhmm, md, phone } from '../ui.js';
-import { layoutNetwork, networkStates, stackNetwork } from '../netmap.js';
+import { h, s, hhmm, md, phone, askCard } from '../ui.js';
+import { layoutNetwork, networkStates, notDrawn } from '../netmap.js';
+import { netIcon } from '../net-icons.js';
 
 const KINDS = {
   internet: 'インターネット', router: 'ルーター', switch: 'スイッチ', wifi: 'Wi-Fi', server: 'サーバー', vm: 'VM', container: 'コンテナ',
@@ -13,104 +14,101 @@ const KINDS = {
 const LINKS = { wired: '有線', wireless: '無線', tunnel: 'VPN・トンネル' };
 const STATES = { up: '稼働中', down: '止まっています', off: '停止', unknown: '監視に出ていません' };
 
-// What the form starts from when there is no map: a made-up home, on addresses kept for documents.
-const SAMPLE = {
-  nodes: [
-    { id: 'internet', name: 'インターネット', kind: 'internet' },
-    { id: 'router', name: 'ルーター', kind: 'router', address: '192.0.2.1' },
-    { id: 'nas', name: 'nas', kind: 'server', address: '192.0.2.10', note: '写真とバックアップ' },
-    { id: 'photos', name: 'photos', kind: 'vm', on: 'nas' },
-    { id: 'laptop', name: 'ノートPC', kind: 'pc' },
-  ],
-  links: [
-    { from: 'internet', to: 'router' },
-    { from: 'router', to: 'nas', label: '1 Gbps' },
-    { from: 'router', to: 'laptop', kind: 'wireless' },
-  ],
-};
-
-const view = { sel: null, editing: null, placed: false };
-export const networkBusy = () => view.editing !== null;
-
-const pretty = (map) => {
-  const rows = (list) => (list.length ? `[\n${list.map((x) => `    ${JSON.stringify(x)}`).join(',\n')}\n  ]` : '[]');
-  return `{\n  "nodes": ${rows(map.nodes)},\n  "links": ${rows(map.links)}\n}`;
-};
-
-function open(network, ctx) {
-  view.editing = { text: pretty(network.map ?? SAMPLE), version: network.version, problems: [], saving: false };
-  ctx.rerender();
-}
-
-async function save(ctx) {
-  const e = view.editing;
-  let map;
-  try {
-    map = JSON.parse(e.text);
-  } catch (err) {
-    e.problems = [`JSON として読めません: ${err.message}`];
-    ctx.rerender();
-    return;
-  }
-  e.saving = true;
-  e.problems = [];
-  ctx.rerender();
-  try {
-    await ctx.api('/server/network', { method: 'POST', body: { map, version: e.version } });
-    view.editing = null;
-    await ctx.refresh();
-  } catch (err) {
-    e.saving = false;
-    e.problems = err.body?.problems ?? ['保存できませんでした'];
-    ctx.rerender();
-  }
-}
-
-function form(ctx) {
-  const e = view.editing;
-  return h('section', { class: 'wf-surface wf-net-form' },
-    h('label', { class: 'wf-field' }, h('span', { text: '構成図の JSON' }),
-      h('textarea', { rows: '22', spellcheck: 'false', data: { key: 'net-json', scroll: 'net-json' }, oninput: (ev) => { e.text = ev.currentTarget.value; }, text: e.text })),
-    e.problems.length ? h('ul', { class: 'wf-net-problems', role: 'alert' }, ...e.problems.map((p) => h('li', { text: p }))) : null,
-    h('div', { class: 'wf-net-actions' },
-      h('button', { type: 'button', class: 'wf-btn-line', text: 'キャンセル', disabled: e.saving, onclick: () => { view.editing = null; ctx.rerender(); } }),
-      h('button', { type: 'button', class: 'wf-btn-primary', text: '保存', disabled: e.saving, onclick: () => save(ctx) })));
-}
+// width: the room for the drawing, once it was measured. fresh: the sheet was just opened; opener:
+// the data key to give focus back to when it closes.
+const view = { sel: null, width: null, fresh: false, opener: null };
 
 const dot = (state) => (state ? h('span', { class: ['wf-devdot', state === 'up' && 'wf-fresh', state === 'down' && 'wf-devdot-bad'], title: STATES[state], 'aria-hidden': 'true' }) : null);
 
-function drawing(map, states, ctx) {
-  const by = new Map(map.nodes.map((n) => [n.id, n]));
-  const out = layoutNetwork(map);
-  const pick = (id) => { view.sel = view.sel === id ? null : id; ctx.rerender(); };
-  const button = (n, cls, ...children) => h('button', {
-    type: 'button', class: [cls, view.sel === n.id && 'wf-net-picked'], 'aria-pressed': String(view.sel === n.id), data: { key: `net-${n.id}` }, onclick: () => pick(n.id),
-  }, ...children);
-  const touches = (l) => view.sel !== null && (l.from === view.sel || l.to === view.sel);
-  const box = h('div', { class: 'wf-net-scroll', data: { scroll: 'network' } },
-    h('div', { class: 'wf-net-canvas', style: { width: `${out.width}px`, height: `${out.height}px` } },
-      s('svg', { width: out.width, height: out.height, viewBox: `0 0 ${out.width} ${out.height}`, 'aria-hidden': 'true' },
-        ...out.lines.map((l) => s('path', { d: l.d, class: `wf-net-line wf-net-${l.kind}${touches(l) ? ' wf-net-on' : ''}` }))),
-      ...out.boxes.map((b) => {
-        const n = by.get(b.id);
-        return h('div', { class: 'wf-net-box', style: { left: `${b.x}px`, top: `${b.y}px`, width: `${b.w}px`, height: `${b.h}px` } },
-          button(n, 'wf-net-head', h('span', { class: 'wf-net-name' }, dot(states[n.id]), h('b', { class: 'wf-ellipsis', text: n.name })),
-            h('span', { class: 'wf-net-sub wf-ellipsis', text: n.address ?? (KINDS[n.kind] === n.name ? '' : KINDS[n.kind]) })),
-          ...b.items.map((it) => button(by.get(it.id), 'wf-net-item', dot(states[it.id]), h('span', { class: 'wf-ellipsis', text: by.get(it.id).name }))));
-      }),
-      ...out.lines.filter((l) => l.label).map((l) => h('span', { class: 'wf-net-label', style: { left: `${l.lx}px`, top: `${l.ly}px` }, text: l.label }))));
-  // The internet is in the middle, so a narrow screen starts there.
-  if (!view.placed) {
-    requestAnimationFrame(() => {
-      if (!box.isConnected) return;
-      box.scrollLeft = (box.scrollWidth - box.clientWidth) / 2;
-      view.placed = true;
-    });
-  }
-  return box;
+// The room for the drawing is known only once it is on the page: a guess first, then the real one.
+let ctxNow = null;
+let watching = false;
+const room = () => view.width ?? (phone() ? window.innerWidth - 34 : window.innerWidth - 300);
+function measure() {
+  const el = document.querySelector('.wf-net-scroll');
+  // A little wider is let be, so that a scroll bar that comes and goes does not draw it again and again.
+  if (!el || (el.clientWidth >= room() && el.clientWidth < room() + 24)) return;
+  view.width = el.clientWidth;
+  ctxNow.rerender();
 }
 
-// The facts of a node and what it is connected to.
+const viewKey = () => (phone() ? 'narrow' : 'wide');
+
+function pick(id, ctx) {
+  const same = view.sel === id;
+  view.opener = `net-${id}`;
+  view.sel = same ? null : id;
+  view.fresh = !same;
+  ctx.rerender();
+  if (!same && phone()) document.querySelector('[data-key="net-close"]')?.focus({ preventScroll: true });
+}
+function unpick(ctx) {
+  view.sel = null;
+  ctx.rerender();
+  document.querySelector(`[data-key="${CSS.escape(view.opener ?? '')}"]`)?.focus({ preventScroll: true });
+}
+
+const KIND_CLASS = (n) => `wf-net-k-${n.kind}`;
+
+function drawing(map, states, ctx) {
+  const by = new Map(map.nodes.map((n) => [n.id, n]));
+  const out = layoutNetwork(map, { avail: room(), phone: phone() });
+  const touches = (l) => view.sel !== null && (l.from === view.sel || l.to === view.sel);
+  const paths = out.lines.map((l) => ({
+    path: s('path', { d: l.d, class: `wf-net-line wf-net-${l.kind}${touches(l) ? ' wf-net-on' : ''}` }),
+    label: l.label ? h('span', { class: ['wf-net-label', l.start && 'wf-net-label-start'], style: { left: `${l.lx}px`, top: `${l.ly}px` }, text: l.label }) : null,
+  }));
+  const says = (n) => [n.name, KINDS[n.kind] === n.name ? null : KINDS[n.kind], states[n.id] ? STATES[states[n.id]] : null].filter(Boolean).join('、');
+  const block = (n, cls, style, ...children) => h('button', {
+    type: 'button', 'aria-pressed': String(view.sel === n.id), 'aria-label': says(n), data: { key: `net-${n.id}` }, onclick: () => pick(n.id, ctx),
+    class: [cls, KIND_CLASS(n), view.sel === n.id && 'wf-net-picked', states[n.id] === 'off' && 'wf-net-off'], title: n.name, style,
+  }, h('span', { class: 'wf-net-icon' }, netIcon(n.kind), dot(states[n.id])), ...children);
+  const words = (n) => h('span', { class: 'wf-net-words' }, h('b', { text: n.name }), n.address ? h('small', { text: n.address }) : null);
+  const canvas = h('div', { class: 'wf-net-canvas', style: { width: `${out.width}px`, height: `${out.height}px` } },
+    s('svg', { width: out.width, height: out.height, viewBox: `0 0 ${out.width} ${out.height}`, 'aria-hidden': 'true' }, ...paths.map((p) => p.path)),
+    ...out.boxes.map((b) => {
+      const n = by.get(b.id);
+      const form = b.items.length ? 'frame' : out.form;
+      return h('div', {
+        class: ['wf-net-box', `wf-net-${form}`, KIND_CLASS(n)], style: { left: `${b.x}px`, top: `${b.y}px`, width: `${b.w}px`, height: `${b.h}px` },
+      }, block(n, 'wf-net-head', null, words(n)),
+      ...b.items.map((it) => block(by.get(it.id), 'wf-net-item', { left: `${it.x}px`, top: `${it.y}px` }, h('b', { text: by.get(it.id).name }))));
+    }),
+    ...paths.map((p) => p.label));
+  const kinds = Object.keys(LINKS).filter((k) => out.lines.some((l) => l.kind === k));
+  ctxNow = ctx;
+  requestAnimationFrame(measure);
+  if (!watching) {
+    watching = true;
+    window.addEventListener('resize', measure);
+  }
+  return h('div', { class: 'wf-net-body' },
+    h('div', { class: 'wf-net-scroll', data: { scroll: `network-${viewKey()}` } }, canvas),
+    card(map, states, ctx, out, canvas),
+    kinds.length > 1 ? h('div', { class: 'wf-net-legend' }, ...kinds.map((k) => h('span', {},
+      s('svg', { width: 28, height: 8, viewBox: '0 0 28 8', 'aria-hidden': 'true' }, s('path', { d: 'M1 4H27', class: `wf-net-line wf-net-${k}` })), LINKS[k]))) : null);
+}
+
+// The details of the block picked: beside it, where it does not hide it, or in a sheet on a phone.
+function card(map, states, ctx, out, canvas) {
+  const n = map.nodes.find((x) => x.id === view.sel);
+  if (!n) return null;
+  const head = h('div', { class: 'wf-today-head' }, h('h2', { text: n.name }),
+    h('button', { type: 'button', class: 'wf-close', 'aria-label': '閉じる', title: '閉じる', data: { key: 'net-close' }, onclick: () => unpick(ctx), text: '×' }));
+  if (phone()) {
+    const fresh = view.fresh;
+    view.fresh = false;
+    return [h('div', { class: ['wf-tk-veil', fresh && 'wf-tk-veil-in'], 'aria-hidden': 'true', onclick: () => unpick(ctx) }),
+      h('aside', { class: ['wf-sheet', 'wf-net-card', fresh && 'wf-sheet-in'], role: 'dialog', 'aria-modal': 'true', 'aria-label': `${n.name}の詳細`, data: { scroll: `net-${n.id}` } }, head, ...about(n, map, states))];
+  }
+  const b = out.boxes.find((x) => x.id === (n.on ?? n.id));
+  const wide = 260;
+  const x = b.x + b.w + 12 + wide <= out.width ? b.x + b.w + 12 : b.x - 12 - wide >= 0 ? b.x - 12 - wide : out.width - wide;
+  canvas.append(h('aside', { class: 'wf-net-card wf-net-float', 'aria-live': 'polite', 'aria-label': `${n.name}の詳細`, style: { left: `${Math.max(0, x)}px`, top: `${Math.max(8, Math.min(b.y, out.height - 300))}px`, width: `${wide}px` } }, head, ...about(n, map, states)));
+  return null;
+}
+
+// The facts of a node, and what it is connected to.
 function about(n, map, states) {
   const name = (id) => map.nodes.find((x) => x.id === id)?.name ?? id;
   const facts = [
@@ -126,46 +124,26 @@ function about(n, map, states) {
   ];
 }
 
-function details(map, states) {
-  const n = map.nodes.find((x) => x.id === view.sel);
-  if (!n) return h('aside', { class: 'wf-net-side' }, h('p', { class: 'wf-muted', text: '機器を選ぶと、詳細が表示されます' }));
-  return h('aside', { class: 'wf-net-side', 'aria-live': 'polite' }, h('h2', { text: n.name }), ...about(n, map, states));
-}
+const ASK_FIRST = '自宅のネットワークの構成図を、warifuri の network で作ってください。実物か記録で確かめたものだけを書き、分からないところは聞いてください。';
 
-// The map on a phone: the network, the hosts with what runs on each, and the rest.
-const GROUPS = [['network', 'ネットワーク'], ['hosts', 'ホスト'], ['others', 'そのほかの機器']];
-function stacked(map, states, ctx) {
-  const by = new Map(map.nodes.map((n) => [n.id, n]));
-  const out = stackNetwork(map);
-  const upText = (up) => up.map((l) => `${by.get(l.id).name}に${l.kind === 'wireless' ? '無線で' : ''}接続${l.label ? ` · ${l.label}` : ''}`).join('、');
-  const row = (id, cls, sub) => {
-    const n = by.get(id);
-    const open = view.sel === id;
-    return [
-      h('button', { type: 'button', class: [cls, open && 'wf-net-picked'], 'aria-expanded': String(open), data: { key: `net-${id}` }, onclick: () => { view.sel = open ? null : id; ctx.rerender(); } },
-        h('span', { class: 'wf-net-name' }, dot(states[id]), h('b', { text: n.name }), KINDS[n.kind] === n.name ? null : h('span', { class: 'wf-net-kind', text: KINDS[n.kind] })),
-        sub ? h('span', { class: 'wf-net-sub', text: sub }) : null),
-      open ? h('div', { class: 'wf-net-more' }, ...about(n, map, states)) : null,
-    ];
-  };
-  return h('div', { class: 'wf-net-stack' }, ...GROUPS.filter(([key]) => out[key].length).map(([key, title]) => h('section', { class: 'wf-net-group' },
-    h('h2', { text: title }),
-    ...out[key].map((b) => h('div', { class: 'wf-net-card' },
-      ...row(b.id, 'wf-net-head', [by.get(b.id).address, upText(b.up)].filter(Boolean).join(' · ')),
-      b.items.length ? h('div', { class: 'wf-net-guests' }, ...b.items.flatMap((id) => row(id, 'wf-net-item'))) : null)))));
+// What the monitoring sees and the map lacks, and the words that ask an agent to add it.
+function missing(nodes, detail) {
+  const { machines, guests } = notDrawn(nodes, detail);
+  if (!machines.length && !guests.length) return null;
+  const names = [...machines, ...guests.map((g) => `${g.name}（${g.host}）`)].join('、');
+  return h('div', { class: 'wf-net-new' }, h('p', {}, h('b', { text: '構成図にない機器' }), ` ${machines.length + guests.length}件`),
+    askCard(`warifuri の構成図に、次の機器を network の change で足してください。役割とつなぎ方は、実物か記録で確かめてください: ${names}`));
 }
 
 // The tab. network: { map, version, updated_at }; detail: what the monitoring told, or null.
 export function networkTab(network, detail, ctx) {
-  if (view.editing) return form(ctx);
-  const edit = h('button', { type: 'button', class: 'wf-btn-line wf-btn-small', data: { key: 'net-edit' }, text: network.map ? '編集' : '構成図を作る', onclick: () => open(network, ctx) });
-  if (!network.map?.nodes.length) {
-    return h('section', { class: 'wf-surface wf-table' }, h('div', { class: 'wf-empty wf-net-empty' }, h('span', { text: '構成図はまだありません' }), edit));
+  const { map } = network;
+  if (!map?.nodes.length) {
+    return h('section', { class: 'wf-surface wf-table' }, h('div', { class: 'wf-empty wf-net-empty' }, h('span', { text: '構成図はまだありません' }), askCard(ASK_FIRST)));
   }
-  const states = networkStates(network.map.nodes, detail);
   const at = network.updated_at ? new Date(network.updated_at) : null;
   return h('section', { class: 'wf-surface wf-net' },
-    h('div', { class: 'wf-net-bar' }, h('span', { class: 'wf-muted', text: at ? `${md(at)} ${hhmm(at)} に変更` : '' }), edit),
-    phone() ? stacked(network.map, states, ctx) : h('div', { class: 'wf-net-body' }, drawing(network.map, states, ctx), details(network.map, states)));
+    at ? h('div', { class: 'wf-net-bar wf-muted', text: `${md(at)} ${hhmm(at)} に変更` }) : null,
+    missing(map.nodes, detail),
+    drawing(map, networkStates(map.nodes, detail), ctx));
 }
-

@@ -2,7 +2,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { lead, progress, orderGoals, splitChart, listOrder } from '../src/web/pages/tasks.js';
+import { lead, progress, orderGoals, splitChart, listOrder, narrow, groupTasks } from '../src/web/pages/tasks.js';
 
 test('lead: the first sentence, up to a line break, at most 80 characters, and the rest', () => {
   assert.deepEqual(lead('予稿を出している。経緯: 打ち合わせで決めた。'), { head: '予稿を出している。', rest: '経緯: 打ち合わせで決めた。' });
@@ -49,4 +49,35 @@ test('listOrder: on a phone, the open tasks in the order they are done, then tho
   ];
   assert.deepEqual(listOrder(tasks).map((t) => t.id), ['b', 'c', 'alone', 'a']);
   assert.deepEqual(listOrder([]), []);
+});
+
+const task = (id, state, device = null, more = {}) => ({ id, state, device: device && { name: device, now: false }, after: [], ...more });
+const DATA = {
+  goals: [
+    { id: 'app', profile: '趣味', tasks: [task('a1', 'done', 'desk'), task('a2', 'ready', 'laptop', { due: '2026-12-20' })] },
+    { id: 'old', profile: '趣味', tasks: [task('o1', 'done', 'laptop')] },
+    { id: 'new', profile: null, tasks: [] },
+  ],
+  unassigned: [task('u1', 'waiting', null, { profile: '研究', due: '2026-12-10' }), task('u2', 'done', 'desk', { profile: '研究' })],
+};
+const ids = (x) => [x.goals.map((g) => [g.id, g.shown.map((t) => t.id)]), x.unassigned.map((t) => t.id)];
+
+test('narrow: closed tasks and goals with nothing open left are hidden until asked for; one profile, one device', () => {
+  assert.deepEqual(ids(narrow(DATA)), [[['app', ['a2']], ['new', []]], ['u1']]);
+  assert.deepEqual(ids(narrow(DATA, { done: true })), [[['app', ['a1', 'a2']], ['old', ['o1']], ['new', []]], ['u1', 'u2']]);
+  assert.deepEqual(ids(narrow(DATA, { profile: '研究' })), [[], ['u1']]);
+  assert.deepEqual(ids(narrow(DATA, { profile: '' })), [[['new', []]], []]);
+  assert.deepEqual(ids(narrow(DATA, { device: 'laptop' })), [[['app', ['a2']]], []]);
+  assert.deepEqual(ids(narrow(DATA, { device: '' })), [[], ['u1']]);
+  // The goal keeps all its tasks, so its progress stays the same.
+  assert.equal(progress(narrow(DATA).goals[0].tasks).done, 1);
+});
+
+test('groupTasks: by due, profile or device, soonest due first, closed ones last, none at the end', () => {
+  const all = narrow(DATA, { done: true });
+  const items = [...all.goals.flatMap((g) => g.shown.map((t) => ({ t, g }))), ...all.unassigned.map((t) => ({ t, g: null }))];
+  const by = (k) => groupTasks(items, k).map((x) => [x.key, x.tasks.map((t) => t.id)]);
+  assert.deepEqual(by('due'), [['', ['u1', 'a2', 'a1', 'o1', 'u2']]]);
+  assert.deepEqual(by('profile'), [['研究', ['u1', 'u2']], ['趣味', ['a2', 'a1', 'o1']]]);
+  assert.deepEqual(by('device'), [['desk', ['a1', 'u2']], ['laptop', ['a2', 'o1']], ['', ['u1']]]);
 });

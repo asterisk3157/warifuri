@@ -5,7 +5,7 @@
 // how the secretary's runs last went, and the devices that use it with the tasks they hold).
 
 import { h, s, skel, ago, profileChip, dayStart, hhmm, md } from '../ui.js';
-import { networkTab, networkBusy } from './server-network.js';
+import { networkTab } from './server-network.js';
 
 // The machines whose guests are folded away in 一覧, kept in this browser.
 const CLOSED_KEY = 'wf.server.closed';
@@ -378,7 +378,4 @@ function skeleton(ctx) {
       h('div', { class: 'wf-tm-main' }, skel('120px', '22px'), skel('100%', '200px', { borderRadius: '8px' }))));
 }
 
-// While 構成図 is being edited, the reading does not redraw the form.
-const busy = () => view.tab === 'network' && networkBusy();
-
-export default { load, render, skeleton, refreshMs, busy };
+export default { load, render, skeleton, refreshMs };

@@ -31,13 +31,13 @@ import { noticeOf } from '../notify/notifier.mjs';
 import { createOAuth } from './oauth.mjs';
 import { scopedRegistrar, prepAllowed } from './scope.mjs';
 import { agentRegistrar, agentHeld, agentUnseen, AGENT_API } from './agent-scope.mjs';
-import { isAgentScope, isGuestScope, seesProfile, writesProfile } from '../ledger/scope.mjs';
+import { hides, isAgentScope, isGuestScope, seesProfile, writesProfile } from '../ledger/scope.mjs';
 import { rateLimit } from './limit.mjs';
 import { createWeb } from './web.mjs';
 import { githubWebhook } from './github.mjs';
 import { githubItems, githubMergedOpen, githubPolicy, GITHUB_KINDS, GITHUB_STATES, GITHUB_LIST_DEFAULT, GITHUB_LIST_MAX } from '../ledger/github.mjs';
 import { readSettings, writeSettings, weekBands, LIMIT_DEFAULTS } from '../ledger/settings.mjs';
-import { readNetwork, writeNetwork, NODE_KINDS, LINK_KINDS } from '../ledger/network.mjs';
+import { readNetwork, writeNetwork, changeNetwork, NODE_KINDS, LINK_KINDS } from '../ledger/network.mjs';
 import { freeTimeFor, bookingPlaceProblems, FREE_TIME_MAX_DAYS } from '../ledger/freetime.mjs';
 import { timetableFor, TIMETABLE_MAX_DAYS, DEFAULT_ESTIMATE_MIN, URGENT_DAYS } from '../ledger/timetable.mjs';
 import { collectWays, searchWays, waysFrom } from '../transit/route.mjs';
@@ -46,6 +46,7 @@ import {
   profileContents, renameProfileFolder, retireProfileFolder,
 } from '../knowledge/profiles.mjs';
 import { briefFor, newsFor } from '../knowledge/brief.mjs';
+import { searchKnowledge } from '../knowledge/search.mjs';
 import { listEntries, sortInbox, splitKnowledge, markStale, SPLIT_LINES } from '../knowledge/tidy.mjs';
 import { profileColors } from './web.mjs';
 import { PLANNER } from '../secretary/outside.mjs';
@@ -435,14 +436,35 @@ function buildServer(ledger, device, knowledge, thread = null, secretaryDevice =
   tools.registerTool(
     'search',
     {
-      description: 'Find goals and tasks whose title contains the text, closed ones too. Use it before creating one, to avoid duplicates.',
-      inputSchema: { text: z.string(), limit: z.number().int().min(1).max(100).optional() },
+      description:
+        'Find goals and tasks whose title contains the text, closed ones too. Use it before creating one, to avoid duplicates. ' +
+        "With in: \"knowledge\", find entries of a profile's knowledge instead (knowledge.md, knowledge/, procedures/ and the " +
+        'inbox; people are in people): those that hold every word of text, split at spaces. place (the place id or the ' +
+        'directory you work in) or profile says whose; all_profiles: true searches every profile. Returns { results: ' +
+        '[{ profile, file, heading, date, mark, stale, text }], more }. mark 未確認 is a guess, not a fact; stale is no longer true.',
+      inputSchema: {
+        text: z.string(),
+        limit: z.number().int().min(1).max(100).optional(),
+        in: z.enum(['knowledge']).optional(),
+        place: z.string().min(1).optional(),
+        profile: z.string().min(1).optional(),
+        all_profiles: z.boolean().optional(),
+      },
       annotations: readOnly,
     },
-    async ({ text, limit }) => {
+    guarded(async ({ text, limit, in: where, place, profile, all_profiles: every }) => {
+      if (where === 'knowledge') {
+        const home = knowledgeHome(knowledge);
+        if (every && (place !== undefined || profile !== undefined)) return toolError('all_profiles と、place や profile は、どちらか一方だけを渡します');
+        const names = every
+          ? profileFolders(home).filter((p) => !device.scope || !hides(device.scope, p, 'knowledge'))
+          : [profileFor(ledger, device.name, { place, profile }, 'search')];
+        return result(searchKnowledge(home, names, text, { limit: limit ?? 20 }));
+      }
+      if (place !== undefined || profile !== undefined || every !== undefined) return toolError('place、profile、all_profiles は、in: "knowledge" と一緒に渡します');
       const keep = isAgentScope(device.scope) ? (r) => seesProfile(device.scope, ledger.get(r.id)?.profile ?? null) : null;
       return result(ledger.search(text, { limit: limit ?? 20, keep }));
-    },
+    }),
   );
 
   tools.registerTool(
@@ -1922,15 +1944,25 @@ function registerWriteTools(server, ledger, device, { write, writer, knowledge, 
 
   tool(
     'network',
-    "Read or replace the map of the person's home network, drawn on the server screen (構成図). With no map given it " +
-      'only reads: { map: { nodes, links } or null, version, updated_at }. To change it, read it, change what differs ' +
-      'and send the whole map back with the version you read; it is refused when somebody changed it in between. ' +
+    "Read or change the map of the person's home network, drawn on the server screen (構成図). With nothing given it " +
+      'only reads: { map: { nodes, links } or null, version, updated_at }. change: only what differs, such as one VM ' +
+      'you added: { set_nodes: [a new node, or id and the fields to change (null clears one)], remove_nodes: [id] ' +
+      '(with its lines), set_links, remove_links: [{ from, to, kind }] }; it also makes the first map. map: the whole ' +
+      'map in place of the one there, with the version you read; it is refused when somebody changed it in between. ' +
       `nodes: [{ id (a-z 0-9 -), name, kind (${NODE_KINDS.join(', ')}), on, address, note, monitor }]: on is the id of the ` +
       'machine a VM or container runs on, monitor the name the monitoring calls it by (for the mark of whether it runs). ' +
       `links: [{ from, to, kind (${LINK_KINDS.join(', ')}; default wired), label }] by node id. Write what was seen on the ` +
       'real thing or in its records, never a guess, and no passwords or keys. map: null removes it.',
-    { map: z.record(z.string(), z.unknown()).nullable().optional(), version: z.number().int().optional() },
-    async ({ map, version }) => result(map === undefined ? readNetwork(ledger) : writeNetwork(ledger, map, { version }, writer)),
+    {
+      map: z.record(z.string(), z.unknown()).nullable().optional(),
+      version: z.number().int().optional(),
+      change: z.record(z.string(), z.unknown()).optional(),
+    },
+    async ({ map, version, change }) => {
+      if (change !== undefined && map !== undefined) return refusal(['map と change は、どちらか1つを渡します']);
+      if (change !== undefined) return result(changeNetwork(ledger, change, writer));
+      return result(map === undefined ? readNetwork(ledger) : writeNetwork(ledger, map, { version }, writer));
+    },
   );
 
   tool(
