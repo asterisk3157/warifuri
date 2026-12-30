@@ -8,6 +8,8 @@ import http from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { WebSocket } from 'ws';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
@@ -265,4 +267,28 @@ test('the hook: speaks only for a conversation that used the screen, once a minu
   await hook('Stop');
   assert.deepEqual(sent.slice(1).map((x) => x.state), ['needs_you', 'working', 'done']);
   assert.ok(!JSON.stringify(sent).includes('secret'));
+});
+
+const BIN = fileURLToPath(new URL('../bin/warifuri.mjs', import.meta.url));
+// The command itself, told that it runs on a Mac.
+const AS_MAC = "data:text/javascript,Object.defineProperty(process,'platform',{value:'darwin'})";
+function command(args, env) {
+  const child = spawn(process.execPath, ['--import', AS_MAC, BIN, ...args], { env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const out = { text: '', code: null, stop: () => child.kill() };
+  for (const s of [child.stdout, child.stderr]) s.on('data', (d) => { out.text += d; });
+  child.on('close', (code) => { out.code = code; });
+  return out;
+}
+
+test('warifuri mac-screen starts, and waits at the server', async (t) => {
+  const s = await start(t);
+  const home = scratch();
+  const file = path.join(home, 'device.key');
+  fs.writeFileSync(file, s.key, { mode: 0o600 });
+  const run = command(['mac-screen'], {
+    WARIFURI_HOME: home, WARIFURI_DEVICE_KEY_FILE: file, WARIFURI_SERVER_URL: s.base, WARIFURI_SCREEN_MAC_URL: URL_MAC, WARIFURI_SCREEN_MAC_USER: 'alex@example.com',
+  });
+  t.after(run.stop);
+  await until(async () => run.code !== null || (await (await s.web('/desk/screens')).json()).mac.here, 15_000);
+  assert.equal(run.code, null, run.text);
 });

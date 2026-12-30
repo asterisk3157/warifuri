@@ -1163,7 +1163,12 @@ function main(argv) {
     runHook(rest);
     return undefined;
   }
-  if (command === 'mac-screen') return runMac(rest);
+  if (command === 'mac-screen') {
+    runMac(rest).then((code) => {
+      process.exitCode = code;
+    });
+    return undefined;
+  }
   if (command === '--version' || command === '-v') {
     process.stdout.write(`${VERSION}\n`);
     return 0;
