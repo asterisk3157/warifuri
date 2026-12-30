@@ -1,5 +1,11 @@
-// デスク: the screen of the work machine the secretary hands browser errands to (src/desk), and
-// who holds its controls. The screen itself is /web/desk/ (KasmVNC, passed on by this server)
+// デスク: the screens agents work on (src/desk/screens.mjs). /desk shows them all, and /desk/mac and
+// /desk/linux one of them, whether anything goes on there or not.
+//
+// Mac is a card: what goes on, and a button. Its picture is never here: pressed, the Mac is asked
+// to open its own page for a while (src/client/mac-screen.mjs), and the browser goes there.
+//
+// Linux is the screen of the work machine the secretary hands browser errands to, and who holds
+// its controls. The screen itself is /web/desk/ (KasmVNC, passed on by this server)
 // in a frame. While the secretary or nobody holds the controls the frame only shows; the person
 // takes them with 引き継ぐ (an errand that is running stops) and gives them back with 秘書に返す.
 // The server closes the open connection of the window when who holds the controls changes, so
@@ -12,6 +18,9 @@
 // with the buttons below or beside it. Only classes change, so the frame stays connected.
 
 import { h, skel, hhmm2 } from '../ui.js';
+
+const ONLY = location.pathname.split('/')[2] ?? null;
+const TITLE = { mac: 'Mac', linux: 'Linux' }[ONLY] ?? 'デスク';
 
 const SRC = '/web/desk/?autoconnect=1&path=web/desk/websockify&resize=scale&idle_disconnect=1440' +
   '&clipboard_up=false&clipboard_down=false&clipboard_seamless=false';
@@ -35,9 +44,85 @@ function view(holder) {
 }
 
 async function load(api) {
-  latest = await api('/desk');
+  latest = await api('/desk/screens');
+  // Pressed here, and now open: on to the Mac's page.
+  if (going && latest.mac.state !== 'asked') {
+    going = false;
+    if (latest.mac.url) location.assign(latest.mac.url);
+  }
   return latest;
 }
+
+// ---- what an agent said about a screen ----
+
+const inUse = (s) => s.working || s.needs_you || s.recent;
+// The screens on this page: the one of the path, or all, those in use first.
+function shownScreens(d) {
+  const known = (id) => d.screens.find((s) => s.id === id) ?? { id, name: { mac: 'Mac', linux: 'Linux' }[id] };
+  if (ONLY) return [known(ONLY)];
+  return [...d.screens].sort((a, b) => (b.needs_you ? 2 : inUse(b) ? 1 : 0) - (a.needs_you ? 2 : inUse(a) ? 1 : 0));
+}
+
+const askStrip = (s) => (s.needs_you ? h('p', { class: 'wf-desk-ask', text: s.text }) : null);
+
+function saidLines(s, now) {
+  const out = [h('p', { class: 'wf-desk-who', text: s.needs_you ? '操作待ち' : s.working ? '作業中' : '待機中' })];
+  const what = [s.by, s.needs_you ? null : s.text, s.since ? minutesAgo(s.since, now) : null].filter(Boolean).join(' · ');
+  if (what && inUse(s)) out.push(h('p', { class: 'wf-desk-line' }, h('span', { text: what })));
+  return out;
+}
+
+// ---- Mac ----
+
+let going = false; // 開く was pressed on this page, and the Mac has not answered yet
+let macError = '';
+const WHY = {
+  no_answer: 'Mac から返事がありませんでした',
+  time: '時間が来たので閉じました',
+  ended: '閉じました',
+  macos_old: 'macOS が古いため開けません。Mac を更新してください',
+  sharing_off: 'Mac の画面共有がオフです',
+  serve_failed: 'Mac の Tailscale で開けませんでした',
+};
+
+function fillMac(el, s, mac, ctx) {
+  const key = JSON.stringify([s, mac, going, macError, Math.floor(Date.now() / 20000)]);
+  if (el.dataset.key === key) return;
+  el.dataset.key = key;
+  const press = async (action) => {
+    going = action === 'open';
+    macError = '';
+    try {
+      await ctx.api('/desk/mac', { method: 'POST', body: { action } });
+    } catch {
+      going = false;
+      macError = action === 'open' ? '開けませんでした' : '閉じられませんでした';
+    }
+    await ctx.refresh();
+  };
+  const button = (label, onclick, { primary = true, disabled = false } = {}) =>
+    h('button', { type: 'button', class: primary ? 'wf-btn-primary' : 'wf-btn-line', disabled, data: { key: `mac-${label}` }, text: label, onclick });
+  let acts = [];
+  let hint = macError || (mac.why ? WHY[mac.why] ?? '' : '');
+  if (mac.state === 'open') {
+    acts = [h('a', { class: 'wf-btn-primary', href: mac.url, rel: 'noreferrer', text: '画面を表示' }), button('終わって閉じる', () => press('close'), { primary: false })];
+    hint = `あと${Math.max(1, Math.ceil((new Date(mac.until) - Date.now()) / 60000))}分で閉じます`;
+  } else if (mac.state === 'asked') {
+    acts = [button('開いています', null, { disabled: true }), button('やめる', () => press('close'), { primary: false })];
+  } else if (!mac.can_open) hint = '画面を開く設定がまだありません';
+  else {
+    acts = [button('Mac の画面を開く', () => press('open'), { disabled: !mac.here })];
+    if (!mac.here) hint = 'Mac につながりません。スリープ中か、ネットワークが切れています';
+  }
+  el.replaceChildren(...[
+    askStrip(s),
+    h('div', { class: 'wf-desk-info' },
+      h('div', { class: 'wf-desk-status' }, ONLY ? null : h('h2', { text: s.name }), ...saidLines(s, new Date())),
+      h('div', { class: 'wf-desk-act' }, ...acts, h('p', { class: 'wf-desk-hint', role: macError ? 'alert' : undefined, text: hint }))),
+  ].filter(Boolean));
+}
+
+// ---- Linux ----
 
 const minutesAgo = (iso, now) => {
   const m = Math.max(0, Math.round((now - new Date(iso)) / 60000));
@@ -54,9 +139,9 @@ function statusLines(d, now) {
 
 // The side of the screen: who holds the controls, the errand, and the button. Filled again
 // in place on each reading, so that the frame is not put back in the page.
-function fillInfo(info, d, ctx) {
+function fillInfo(info, d, ctx, s) {
   // Made again only when something on it changed, so that the button keeps its focus.
-  const key = JSON.stringify([d.available, d.holder, d.task, d.last, busyPress, pressError, large, Math.floor(Date.now() / 60000)]);
+  const key = JSON.stringify([s, d.available, d.holder, d.task, d.last, busyPress, pressError, large, Math.floor(Date.now() / 60000)]);
   if (info.dataset.key === key) return;
   info.dataset.key = key;
   const owner = d.holder === 'owner';
@@ -88,18 +173,26 @@ function fillInfo(info, d, ctx) {
     onclick: () => {
       large = !large;
       info.parentElement.classList.toggle('wf-desk-large', large);
-      fillInfo(info, d, ctx);
+      fillInfo(info, d, ctx, s);
       info.querySelector('.wf-desk-size')?.focus();
     },
   }) : null;
-  info.replaceChildren(h('div', { class: 'wf-desk-status' }, ...statusLines(d, new Date())), h('div', { class: 'wf-desk-act' }, button, size, hint));
+  // What the desk itself knows (an errand, who holds it), or else what an agent said.
+  const lines = d.holder === 'none' && !d.task && inUse(s) ? saidLines(s, new Date()) : statusLines(d, new Date());
+  info.replaceChildren(...[askStrip(s)].filter(Boolean), h('div', { class: 'wf-desk-status' }, ONLY ? null : h('h2', { text: s.name }), ...lines), h('div', { class: 'wf-desk-act' }, button, size, hint));
 }
 
 let latest = null;
-let shown = null; // { available, holder, info, ctx } of what is on the page
-const sig = (d) => `${d.available}/${d.holder}`;
+let shown = null; // { sig, parts: [{ id, el }], ctx } of what is on the page
+const sig = (d) => JSON.stringify([shownScreens(d).map((s) => s.id), d.linux && [d.linux.available, d.linux.holder]]);
 
-function render(d, ctx) {
+function linuxCard(d, s, ctx) {
+  const info = h('div', { class: 'wf-desk-info' });
+  if (!d) {
+    // An agent works there, but its window is not set: only what it said.
+    info.append(...[askStrip(s), h('div', { class: 'wf-desk-status' }, ONLY ? null : h('h2', { text: s.name }), ...saidLines(s, new Date()))].filter(Boolean));
+    return { el: h('section', { class: 'wf-surface wf-desk wf-desk-card' }, info), info: null };
+  }
   const box = h('div', { class: 'wf-desk-view' });
   if (!d.available) {
     frame = null;
@@ -108,26 +201,39 @@ function render(d, ctx) {
   } else {
     box.append(view(d.holder));
   }
-  const info = h('div', { class: 'wf-desk-info' });
-  fillInfo(info, d, ctx);
-  shown = { sig: sig(d), info, ctx };
-  return h('div', { class: 'wf-page-scroll', data: { scroll: 'desk' } }, ctx.head('デスク'), ctx.banner(),
-    h('section', { class: ['wf-surface wf-desk', large && 'wf-desk-large'] }, box, info));
+  fillInfo(info, d, ctx, s);
+  return { el: h('section', { class: ['wf-surface wf-desk', large && 'wf-desk-large'] }, box, info), info };
+}
+
+function render(d, ctx) {
+  const parts = shownScreens(d).map((s) => {
+    if (s.id === 'linux') return { id: s.id, ...linuxCard(d.linux, s, ctx) };
+    const el = h('section', { class: 'wf-surface wf-desk wf-desk-card' });
+    fillMac(el, s, d.mac, ctx);
+    return { id: s.id, el, info: el };
+  });
+  shown = { sig: sig(d), parts, ctx };
+  return h('div', { class: 'wf-page-scroll', data: { scroll: 'desk' } }, ctx.head(TITLE), ctx.banner(), ...parts.map((p) => p.el));
 }
 
 function skeleton(ctx) {
-  return h('div', { class: 'wf-page-scroll' }, ctx.head('デスク'), ctx.banner(),
+  return h('div', { class: 'wf-page-scroll' }, ctx.head(TITLE), ctx.banner(),
     h('section', { class: 'wf-surface wf-desk', 'aria-busy': 'true' },
-      h('div', { class: 'wf-desk-view' }, skel('100%', '100%', { borderRadius: '0' })),
+      ONLY === 'mac' ? null : h('div', { class: 'wf-desk-view' }, skel('100%', '100%', { borderRadius: '0' })),
       h('div', { class: 'wf-desk-info' }, skel('180px', '18px'))));
 }
 
-// While the frame stays as it is (the same holder, still reachable), the page is not drawn
-// again: only the side is filled anew. A frame moved in the page would connect again.
+// While the same screens are here and the frame stays as it is (the same holder, still
+// reachable), the page is not drawn again: only the cards' words and buttons are filled anew.
+// A frame moved in the page would connect again.
 function busy() {
-  if (!shown || !latest || !shown.info.isConnected || sig(latest) !== shown.sig) return false;
-  fillInfo(shown.info, latest, shown.ctx);
+  if (!shown || !latest || sig(latest) !== shown.sig || shown.parts.some((p) => !p.el.isConnected || !p.info)) return false;
+  for (const p of shown.parts) {
+    const s = shownScreens(latest).find((x) => x.id === p.id);
+    if (p.id === 'linux') fillInfo(p.info, latest.linux, shown.ctx, s);
+    else fillMac(p.el, s, latest.mac, shown.ctx);
+  }
   return true;
 }
 
-export default { load, render, skeleton, busy, refreshMs: () => EVERY_MS };
+export default { load, render, skeleton, busy, refreshMs: () => (latest?.mac.state === 'asked' ? 1000 : EVERY_MS) };

@@ -32,6 +32,7 @@ import { createOAuth } from './oauth.mjs';
 import { scopedRegistrar, prepAllowed } from './scope.mjs';
 import { agentRegistrar, agentHeld, agentUnseen, AGENT_API } from './agent-scope.mjs';
 import { hides, isAgentScope, isGuestScope, seesProfile, writesProfile } from '../ledger/scope.mjs';
+import { createScreens, SCREENS, SIGNALS } from '../desk/screens.mjs';
 import { rateLimit } from './limit.mjs';
 import { createWeb } from './web.mjs';
 import { githubWebhook } from './github.mjs';
@@ -244,7 +245,7 @@ const clearable = z.string().nullable().optional();
 // desk: デスク (src/desk/desk.mjs), or null: the secretary's desk tool is there when it can run errands.
 // outside: the secretary's work done in code (src/secretary/outside.mjs) when secretaryDevice is an
 // AI outside, or null when the secretary runs here.
-function buildServer(ledger, device, knowledge, thread = null, secretaryDevice = undefined, chat = null, { prepDaily, transit = null, desk = null, outside = null } = {}) {
+function buildServer(ledger, device, knowledge, thread = null, secretaryDevice = undefined, chat = null, { prepDaily, transit = null, desk = null, outside = null, screens = null, publicUrl = null } = {}) {
   const server = new McpServer({ name: 'warifuri', version: VERSION });
   const readOnly = { readOnlyHint: true, openWorldHint: false };
   const write = { readOnlyHint: false, destructiveHint: false, openWorldHint: false };
@@ -685,7 +686,7 @@ function buildServer(ledger, device, knowledge, thread = null, secretaryDevice =
       })),
   );
 
-  registerWriteTools(tools, ledger, device, { write, writer, knowledge, thread, secretaryDevice, chat, prepDaily, desk, outside });
+  registerWriteTools(tools, ledger, device, { write, writer, knowledge, thread, secretaryDevice, chat, prepDaily, desk, outside, screens, publicUrl });
   return server;
 }
 
@@ -741,7 +742,7 @@ function resolvePlace(ledger, device, value, tool = 'start') {
   throw new LedgerError([`place には作業フォルダの id か、絶対パスのディレクトリを渡します(${value} はどちらでもありません)`]);
 }
 
-function registerWriteTools(server, ledger, device, { write, writer, knowledge, thread, secretaryDevice, chat, prepDaily, desk = null, outside = null }) {
+function registerWriteTools(server, ledger, device, { write, writer, knowledge, thread, secretaryDevice, chat, prepDaily, desk = null, outside = null, screens = null, publicUrl = null }) {
   const tool = (name, description, inputSchema, fn, annotations = write) =>
     !(outside && NOT_OUTSIDE.has(name)) && server.registerTool(name, { description, inputSchema, annotations }, guarded(onlyFor(name, fn)));
   const guest = isGuestScope(device.scope);
@@ -783,6 +784,28 @@ function registerWriteTools(server, ledger, device, { write, writer, knowledge, 
         : `${name} は秘書だけが使えるツールです。ユーザーには、秘書の画面で頼むよう伝えてください`;
     return async () => refusal([why]);
   };
+
+  // デスク: an agent says what it does on a screen, so that the person finds it there. It opens
+  // nothing: only the person, logged in on the Web screens, does.
+  if (screens) {
+    tool(
+      'screen',
+      "Say what goes on on a screen you work on, so that the person finds it under デスク on the Web screens: the person's Mac " +
+        '(mac) or the Linux work machine (linux). state: working when you begin and again every 2 minutes or so (it lapses 3 ' +
+        'minutes after the last word), needs_you when the person has to press or type something there, done when you are ' +
+        'finished. text: one line, at most 100 characters: with needs_you what to press (required), with working what you do. ' +
+        'Never a password, a code or anything private. Returns { screen, state, url }: put the url in your message to the ' +
+        'person together with what to press. It opens after their login only, and the picture of the Mac shows only once ' +
+        'they press the button there; you cannot open or see it.',
+      { screen: z.enum(Object.keys(SCREENS)), state: z.enum(SIGNALS), text: z.string().optional() },
+      async (args) => {
+        const out = screens.signal({ ...args, by: device.name });
+        if (out.problems) return refusal(out.problems);
+        return result({ screen: args.screen, state: args.state, url: `${(publicUrl ?? '').replace(/\/+$/, '')}/desk/${args.screen}` });
+      },
+      { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+    );
+  }
 
   // デスク: the secretary hands one errand in a browser to a worker, another claude that has
   // only the browser tools of the work machine, and waits for its report (src/desk/worker.mjs).
@@ -2070,7 +2093,7 @@ async function handleMcp(ledger, knowledge, req, res, secretaryDevice, chat, ext
 
 // The HTTP API for scripts such as hooks. Machine keys only: OAuth tokens are issued for /mcp
 // alone (their resource), and a script on a machine has its key, not a login.
-function apiRouter(ledger, limit, secretaryRuns = () => false, home = null, publicUrl = null) {
+function apiRouter(ledger, limit, secretaryRuns = () => false, home = null, publicUrl = null, screens = createScreens()) {
   const router = express.Router();
   router.use(rateLimit(limit));
   router.use((req, res, next) => {
@@ -2091,6 +2114,29 @@ function apiRouter(ledger, limit, secretaryRuns = () => false, home = null, publ
     req.device = device.name;
     req.scope = scope;
     next();
+  });
+  // デスク: what goes on on a screen, from a hook (hook screen); and, for the helper on the Mac
+  // alone, whether the person wants the Mac's screen open, and its word that it is.
+  const screenJson = express.json({ limit: '4kb' });
+  router.post('/screens/signal', screenJson, (req, res) => {
+    const out = screens.signal({ ...req.body, by: req.device });
+    res.status(out.problems ? 400 : 200).json(out);
+  });
+  router.use('/screens/mac', (req, res, next) => {
+    if (!screens.canOpen || req.device !== screens.macDevice) {
+      res.status(403).json({ error: 'only the device of WARIFURI_SCREEN_MAC_DEVICE' });
+      return;
+    }
+    next();
+  });
+  router.get('/screens/mac', async (req, res) => {
+    const gone = new AbortController();
+    res.on('close', () => gone.abort());
+    const out = await screens.ask(typeof req.query.have === 'string' && req.query.have !== '' ? req.query.have : null, gone.signal);
+    if (!gone.signal.aborted) res.json(out);
+  });
+  router.post('/screens/mac', screenJson, (req, res) => {
+    res.json(screens.answer(req.body ?? {}));
   });
   // The task this device holds in the place dir falls in (outside any place: the one it holds
   // with no place), and that place, each or null.
@@ -2230,6 +2276,7 @@ export function createApp({
   prepDaily,
   transit = null,
   desk = null,
+  screenMac = null,
   outside = null,
   log = (line) => process.stderr.write(`${line}\n`),
 }) {
@@ -2241,13 +2288,15 @@ export function createApp({
   let auth = deviceKeyAuth(ledger);
   let web;
   if (oauth) {
-    const { router, bearer } = createOAuth({ ledger, config: oauth, github, log, webLogin: (res) => web.finishLogin(res) });
+    const { router, bearer } = createOAuth({ ledger, config: oauth, github, log, webLogin: (res, req) => web.finishLogin(res, req) });
     app.use(router);
     auth = bearer;
   }
   const knowledge = home ? { home, secretary } : null;
+  // The screens agents work on (デスク). screenMac: { url, device } of the Mac's (WARIFURI_SCREEN_MAC_*).
+  const screens = createScreens({ home, macUrl: screenMac?.url, macDevice: screenMac?.device });
   const mcp = (req, res) =>
-    handleMcp(ledger, knowledge, req, res, secretaryDevice, chat, { prepDaily, transit, desk, outside }).catch((err) => {
+    handleMcp(ledger, knowledge, req, res, secretaryDevice, chat, { prepDaily, transit, desk, outside, screens, publicUrl }).catch((err) => {
       log(`warifuri: /mcp failed: ${err.message}`);
       if (!res.headersSent) {
         res.status(500).json({ jsonrpc: '2.0', error: { code: -32603, message: 'Internal error' }, id: null });
@@ -2268,11 +2317,11 @@ export function createApp({
       res.status(calendarWatch.notify(req.headers) ? 204 : 404).end();
     });
   }
-  app.use('/api', apiRouter(ledger, apiLimit, () => typeof secretaryDevice === 'string' && Boolean(outside || !chat || chat.on), home, publicUrl));
+  app.use('/api', apiRouter(ledger, apiLimit, () => typeof secretaryDevice === 'string' && Boolean(outside || !chat || chat.on), home, publicUrl, screens));
   web = createWeb({
     ledger, home, host, publicUrl, trustProxy, githubUser: oauth?.githubUser ?? null, githubLogin: Boolean(oauth), operatorContact, chat, limit: webLimit,
     // An AI outside is a device like any other on the screens: it stays in the list.
-    secretaryDevice: typeof secretaryDevice === 'string' && !outside ? secretaryDevice : null, outside, serverDevices, monitor, cameras, cameraAuth, desk,
+    secretaryDevice: typeof secretaryDevice === 'string' && !outside ? secretaryDevice : null, outside, serverDevices, monitor, cameras, cameraAuth, desk, screens,
   });
   app.use(web.router);
   app.locals.web = { mode: web.mode, issueLogin: web.issueLogin, upgrade: web.upgrade, closeUpgrades: web.closeUpgrades };

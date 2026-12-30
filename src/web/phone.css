@@ -238,7 +238,11 @@
   .wf-cam-big { width: 100%; }
   .wf-desk-info { padding: 14px; }
   .wf-desk-act { flex: 1 1 100%; }
-  .wf-desk-act button { flex: 1 1 0; white-space: nowrap; }
+  .wf-desk-act button, .wf-desk-act a { flex: 1 1 0; white-space: nowrap; }
+  .wf-desk-act a { display: grid; place-items: center; }
+  .wf-desk-ask { padding: 12px 14px; }
+  .wf-desk-info > .wf-desk-ask { margin: -14px -14px 0; }
+  .wf-desk-large .wf-desk-ask { display: none; }
   .wf-desk-size { display: block; }
   .wf-desk-hint { flex: 1 1 100%; }
   .wf-desk-hint:empty { display: none; }
@@ -276,12 +280,12 @@
   .wf-kb #wf-main { padding-left: var(--left); padding-bottom: 0; }
   .wf-head { min-height: 40px; }
   .wf-cal-day { flex-direction: row; }
-  .wf-desk { flex-direction: row; }
+  .wf-desk:not(.wf-desk-card) { flex-direction: row; }
   .wf-desk-view { flex: none; width: min(100% - 190px, (100dvh - 84px) * 1.6); max-height: none; }
   .wf-desk-info { flex: 1; min-width: 0; flex-direction: column; flex-wrap: nowrap; align-items: stretch; justify-content: flex-start; border-top: 0; }
   .wf-desk-status, .wf-desk-act { flex: none; }
   .wf-desk-act { flex-direction: column; align-items: stretch; }
-  .wf-desk-act button, .wf-desk-hint { flex: none; }
+  .wf-desk-act button, .wf-desk-act a, .wf-desk-hint { flex: none; }
   .wf-desk-line { flex-direction: column; gap: 0; }
   .wf-desk-large { --bar: 132px; }
   .wf-desk-large .wf-desk-view { top: 50%; left: calc((100dvw - var(--bar) - var(--right) + var(--left)) / 2); width: min(100dvw - var(--bar) - var(--left) - var(--right), 160dvh); transform: translate(-50%, -50%); }

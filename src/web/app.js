@@ -15,6 +15,8 @@ import desk from './pages/desk.js';
 
 const PAGES = { calendar, tasks, checks, server, secretary, knowledge, camera, desk, settings };
 const NAME = location.pathname.split('/')[1] || 'calendar';
+// The mark of a page opened once more (src/server/web.mjs) is not part of its address.
+if (location.search === '?again') history.replaceState(history.state, '', location.pathname + location.hash);
 const page = PAGES[NAME] ?? calendar;
 const TITLES = { calendar: 'カレンダー', tasks: 'タスク', checks: '確認待ち', server: 'サーバー', secretary: '秘書', knowledge: 'ナレッジ', camera: 'カメラ', desk: 'デスク', settings: '設定' };
 const REFRESH_MS = 30_000;
@@ -81,10 +83,10 @@ function card(onclick = (e) => openAbout({ type: 'server' }, e.currentTarget)) {
 }
 
 // The pages with a tab of their own at the foot of a phone; the rest are under その他 there.
-// サーバー takes the place of 秘書 while an AI outside is the secretary. The screen of a machine
-// (デスク) has one only while the machine is in use, and is under その他 the rest of the time.
+// サーバー takes the place of 秘書 while an AI outside is the secretary. デスク has one
+// only while a screen there is in use, and is under その他 the rest of the time.
 const isTab = (key) => ['calendar', 'tasks', 'checks', away() ? 'server' : 'secretary'].includes(key)
-  || screens().some((s) => s.id === key && (s.working || s.recent));
+  || (key === 'desk' && screens().some((s) => s.working || s.needs_you || s.recent));
 
 function navItem(key, label, iconName, badge = 0, badgeWhat = '新しい知らせ') {
   return h('a', { class: ['wf-nav-item', isTab(key) && 'wf-tab'], href: `/${key}`, aria: { current: NAME === key ? 'page' : undefined } }, icon(iconName), h('span', { text: label }),
@@ -107,16 +109,15 @@ const settingsItem = () => h('a', { class: 'wf-nav-item wf-nav-bottom', href: '/
 // Only when cameras are set.
 const cameraItem = () => (state.about?.cameras || NAME === 'camera' ? navItem('camera', 'カメラ', 'camera') : null);
 const serverItem = () => navItem('server', 'サーバー', 'server');
-// The machines whose screen can be opened, each with a mark while work goes on there. With none
-// set, デスク is still to come.
+// The screens agents work on, all on one page: the number of those that wait for the person, or
+// a mark while work goes on. With none, デスク is still to come.
 const screens = () => state.about?.screens ?? [];
-function screenItems() {
-  if (!screens().length) return [NAME === 'desk' ? navItem('desk', 'デスク', 'desk') : soonItem('デスク', 'desk')];
-  return screens().map((s) => {
-    const item = navItem(s.id, s.name, 'desk');
-    if (s.working) item.append(h('span', { class: 'wf-nav-live', role: 'img', 'aria-label': '作業中' }));
-    return item;
-  });
+function deskItem() {
+  if (!screens().length && NAME !== 'desk') return soonItem('デスク', 'desk');
+  const waits = screens().filter((s) => s.needs_you).length;
+  const item = navItem('desk', 'デスク', 'desk', waits, '操作待ち');
+  if (!waits && screens().some((s) => s.working)) item.append(h('span', { class: 'wf-nav-live', role: 'img', 'aria-label': '作業中' }));
+  return item;
 }
 
 // The last tab of a phone (phone.css shows it only there): the screens without a tab.
@@ -129,7 +130,7 @@ function renderNav() {
   if (page.nav) {
     nav.className = 'wf-nav-settings';
     // The tabs of a phone are here too; the list of the page is hidden there (phone.css).
-    const tabs = [calendarItem(), tasksItem(), checksItem(), serverItem(), secretaryItem(), ...screenItems()].filter((t) => t?.classList.contains('wf-tab'));
+    const tabs = [calendarItem(), tasksItem(), checksItem(), serverItem(), secretaryItem(), deskItem()].filter((t) => t?.classList.contains('wf-tab'));
     for (const t of tabs) t.classList.add('wf-phone');
     nav.replaceChildren(...page.nav(ctx()), card(), ...tabs, moreItem());
     return;
@@ -138,7 +139,7 @@ function renderNav() {
   // An item that is not shown is null: left out, so that it is not written as text.
   nav.replaceChildren(...[
     h('div', { class: 'wf-nav-gap' }), calendarItem(), tasksItem(), checksItem(), serverItem(), secretaryItem(),
-    navItem('knowledge', 'ナレッジ', 'knowledge'), cameraItem(), ...screenItems(), settingsItem(), card(), moreItem(),
+    navItem('knowledge', 'ナレッジ', 'knowledge'), cameraItem(), deskItem(), settingsItem(), card(), moreItem(),
   ].filter(Boolean));
 }
 
@@ -246,7 +247,7 @@ function openMore(opener) {
   });
   openLayer(h('div', { class: 'wf-dialog wf-more', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'wf-more-title', onclick: (e) => e.stopPropagation() },
     h('div', { class: 'wf-more-head' }, h('h2', { id: 'wf-more-title', text: 'その他' }), closeBtn),
-    ...[serverItem(), navItem('knowledge', 'ナレッジ', 'knowledge'), cameraItem(), ...screenItems(), settingsItem()].filter((i) => i && !i.classList.contains('wf-tab')),
+    ...[serverItem(), navItem('knowledge', 'ナレッジ', 'knowledge'), cameraItem(), deskItem(), settingsItem()].filter((i) => i && !i.classList.contains('wf-tab')),
     about), closeBtn, close);
 }
 

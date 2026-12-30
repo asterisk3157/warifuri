@@ -533,7 +533,7 @@ export function createOAuth({ ledger, config, github = {}, log, webLogin = null 
       plainPage(res, 403, 'このサーバーは使えません', 'このサーバーを使えるのは、設定された1人の GitHub ユーザーだけです。');
       return;
     }
-    webLogin(res);
+    webLogin(res, req);
   }
 
   return { router, bearer, resourceUrl };
