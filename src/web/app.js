@@ -81,9 +81,9 @@ function card(onclick = (e) => openAbout({ type: 'server' }, e.currentTarget)) {
 }
 
 // The pages with a tab of their own at the foot of a phone; the rest are under その他 there.
-// The screen of a machine
+// サーバー takes the place of 秘書 while an AI outside is the secretary. The screen of a machine
 // (デスク) has one only while the machine is in use, and is under その他 the rest of the time.
-const isTab = (key) => ['calendar', 'tasks', 'checks', 'secretary'].includes(key)
+const isTab = (key) => ['calendar', 'tasks', 'checks', away() ? 'server' : 'secretary'].includes(key)
   || screens().some((s) => s.id === key && (s.working || s.recent));
 
 function navItem(key, label, iconName, badge = 0, badgeWhat = '新しい知らせ') {
