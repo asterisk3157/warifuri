@@ -1,6 +1,6 @@
 // `warifuri mac-screen`: the helper on the person's Mac that opens its screen to their phone.
 // It runs all the time and opens nothing by itself. It waits at the warifuri server (a request
-// it makes, so the Mac takes none) for the person to press Mac を操作する there. Then, and for ten
+// it makes, so the Mac takes none) for the person to press 操作する there. Then, and for ten
 // minutes at most, it
 //   - serves one page and a WebSocket on 127.0.0.1, which pass on to the Mac's own Screen
 //     Sharing (127.0.0.1:5900), and
@@ -117,7 +117,7 @@ export async function openWindow({ url, user, phones = [], account = '', until, 
     if (name === '/state') return say(res, 200, JSON.stringify({ left_ms: Math.max(0, until() - Date.now()), back: backUrl, account }), 'application/json');
     // The page's own files, and noVNC's scripts. A name holds no `..`.
     const file = name === '/' ? path.join(PAGE, 'index.html')
-      : /^\/(page\.(js|css)|touch\.js)$/.test(name) ? path.join(PAGE, name)
+      : /^\/(page\.(js|css)|hands\.js|touch\.js)$/.test(name) ? path.join(PAGE, name)
         : /^\/novnc\/(core|vendor)(\/[A-Za-z0-9_-]+)*\/[A-Za-z0-9_-]+\.js$/.test(name) ? path.join(VNC_ROOT, name.slice('/novnc'.length)) : null;
     if (!file) return say(res, 404, 'not found');
     return fs.readFile(file, (err, body) => (err ? say(res, 404, 'not found') : res.writeHead(200, { ...guard, 'Content-Type': TYPES[path.extname(file)], ...(name.startsWith('/novnc/') && { 'Cache-Control': 'private, max-age=86400' }) }).end(body)));

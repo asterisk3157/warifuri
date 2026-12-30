@@ -213,7 +213,7 @@ WARIFURI_TRANSIT=yahoo
 - ブラウザの道具: [Playwright MCP](https://github.com/microsoft/playwright-mcp) を HTTP で動かし、その Chrome につなぎます。
 - 画面: [KasmVNC](https://github.com/kasmtech/KasmVNC)。操作できる利用者と、見るだけの利用者を作ります。
 
-作業役は、送信、投稿、購入、削除、ログインをしません。ログインが要るサイトを使うときは、ユーザーが先にデスクを引き継いで、その Chrome でログインしておきます。
+作業役は、送信、投稿、購入、削除、ログインをしません。ログインが要るサイトを使うときは、ユーザーが先にデスクで Linux の「操作する」を押し、その Chrome でログインしておきます。
 
 ### 2. warifuri への受け渡し
 
@@ -236,7 +236,7 @@ WARIFURI_DESK_VIEWER_AUTH=viewer:<パスワード>
 
 ## Mac の画面を iPhone で開く
 
-エージェントが Mac の画面で作業していると、Web 画面のデスクに札が出ます。ユーザーの操作が要るときは、札の「Mac を操作する」から Mac の画面を開いて、iPhone で押せます。画面と操作は iPhone と Mac のあいだを Tailscale で直接流れ、warifuri のサーバーは通りません。
+エージェントが Mac の画面で作業していると、Web 画面のデスクに札が出ます。ユーザーの操作が要るときは、札の「操作する」から Mac の画面を開いて、iPhone で押せます。画面と操作は iPhone と Mac のあいだを Tailscale で直接流れ、warifuri のサーバーは通りません。
 
 ### 1. Mac の用意
 
@@ -288,7 +288,7 @@ Mac の Claude Code の `~/.claude/settings.json` にフックを足すと、Cla
 
 ### 4. 使い方
 
-iPhone の Tailscale をつないで `/desk/mac` を開き、「Mac を操作する」を押します。Mac のパスワードを入れて画面が出れば、つながっています。開けないときは、理由が札に出ます。
+iPhone の Tailscale をつないで `/desk/mac` を開き、「操作する」を押します。Mac のパスワードを入れて画面が出れば、つながっています。開けないときは、理由が札に出ます。
 
 | 指の動き | Mac での動き |
 |---|---|

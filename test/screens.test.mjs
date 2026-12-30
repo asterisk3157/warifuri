@@ -73,6 +73,7 @@ test('opening: needs the settings and a Mac that waits, ends with time, and a la
   s.open();
   clock += 31_000;
   assert.equal(s.mac().why, 'no_answer');
+  assert.ok(Date.parse(s.mac().why_at) > 0);
 });
 
 test('an ask: a hook cannot clear it, one at a time, and it ends with 終わった or its own agent', async () => {

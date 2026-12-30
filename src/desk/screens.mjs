@@ -186,6 +186,7 @@ export function createScreens({ home = null, macUrl = null, macDevice = null, no
   // { id, state: 'asked' | 'open', until }: at `until` it ends by itself. `why`: how the last one ended.
   let wish = null;
   let why = null;
+  let whyAt = null; // when that was
   let count = 0;
   let seenAt = -Infinity;
   const waiting = new Set();
@@ -195,6 +196,7 @@ export function createScreens({ home = null, macUrl = null, macDevice = null, no
   const expire = () => {
     if (wish && now() >= wish.until) {
       why = wish.state === 'asked' ? 'no_answer' : 'time';
+      whyAt = now();
       wish = null;
       wake();
     }
@@ -207,6 +209,7 @@ export function createScreens({ home = null, macUrl = null, macDevice = null, no
       can_open: canOpen, here: canOpen && macHere(), state: wish?.state ?? 'closed',
       until: wish?.state === 'open' ? new Date(wish.until).toISOString() : null,
       url: wish?.state === 'open' ? macUrl : null, why: wish ? null : why,
+      why_at: wish || !why ? null : new Date(whyAt).toISOString(),
     };
   }
   function open() {
@@ -262,6 +265,7 @@ export function createScreens({ home = null, macUrl = null, macDevice = null, no
     }
     wish = null;
     why = REASONS.includes(reason) ? reason : 'ended';
+    whyAt = now();
     wake();
     return { until: null };
   }
