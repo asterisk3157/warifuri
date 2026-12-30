@@ -66,8 +66,8 @@ warifuri の設定とデータベースは、データのフォルダにまと�
 | `WARIFURI_GITHUB_WEBHOOK_SECRET` | GitHub の Webhook の Secret。設定すると、/api/github/webhook で PR と Issue の変化を受け取る。GitHub のログインとは別に使える | なし |  | 秘密 | serve |
 | `WARIFURI_TRUST_PROXY` | 同じ機械のトンネルや逆プロキシを信じる範囲(loopback や段数)。回数の制限を呼び出し元ごとに数えるために使う | なし | `--trust-proxy` |  | serve |
 | `WARIFURI_REDIRECT_HOSTS` | ログインのあとに戻してよい https の先。claude.ai と claude.com に足す。カンマ区切り | なし |  |  | serve |
-| `WARIFURI_SERVER_URL` | 使う機械から見たサーバーの URL。/mcp は付けない。connect が書き、タスク確認のフックが読む | なし | `--url` |  | connect、hook、origin |
-| `WARIFURI_DEVICE_KEY_FILE` | このデバイスのシークレットを1行で置くファイル。本人だけが読めるようにする。connect が書き、タスク確認のフックが読む | `WARIFURI_HOME/device.key` |  |  | connect、hook、origin |
+| `WARIFURI_SERVER_URL` | 使う機械から見たサーバーの URL。/mcp は付けない。connect が書き、タスク確認のフックが読む | なし | `--url` |  | connect、hook、origin、mac-screen |
+| `WARIFURI_DEVICE_KEY_FILE` | このデバイスのシークレットを1行で置くファイル。本人だけが読めるようにする。connect が書き、タスク確認のフックが読む | `WARIFURI_HOME/device.key` |  |  | connect、hook、origin、mac-screen |
 | `WARIFURI_SERVER_DEVICES` | サーバーの機械で動くほかのプログラムのデバイスの名前(カンマ区切り)。Web 画面のデバイスの一覧に出さない。秘書のデバイスは書かなくても出ない | なし |  |  | serve |
 | `WARIFURI_GATE` | タスク確認。off にすると、作業中のタスクがなくても編集を止めない | `on` |  |  | hook |
 | `WARIFURI_STOP` | 作業の終わりの確認。エージェントが作業を終えるとき、持ったままのタスクがあれば、会話ごとに一度だけ、閉じるか手放すよう伝える。off にすると伝えない | `on` |  |  | hook |
@@ -100,6 +100,9 @@ warifuri の設定とデータベースは、データのフォルダにまと�
 | `WARIFURI_DESK_MCP` | デスク(秘書がブラウザで調べものをする作業用の機械)のブラウザの道具(Playwright MCP)の場所。http://localhost:ポート/mcp の形で、ssh の転送などでこの機械の中に届くようにする。設定すると、秘書が desk の道具で用事を頼める。用事は、ブラウザの道具だけを持つ別の claude(作業役)が行う | なし |  |  | serve |
 | `WARIFURI_DESK_MODEL` | デスクの作業役の claude のモデル | `sonnet` |  |  | serve |
 | `WARIFURI_DESK_VNC` | デスクの画面(KasmVNC)の場所。http://127.0.0.1:ポート の形で、この機械の中に届くようにする。WARIFURI_DESK_OWNER_AUTH と WARIFURI_DESK_VIEWER_AUTH と一緒に設定すると、Web 画面のデスクのタブで画面を見て、引き継げる | なし |  |  | serve |
+| `WARIFURI_SCREEN_MAC_URL` | デスクから開く Mac の画面のページ。https://ホスト名:ポート の形で、Mac の warifuri mac-screen が tailscale serve で出す。サーバーと Mac の両方に、同じ値を書く。WARIFURI_SCREEN_MAC_DEVICE と一緒に設定するまで、Mac の画面は開けない | なし |  |  | serve、mac-screen |
+| `WARIFURI_SCREEN_MAC_DEVICE` | Mac の warifuri mac-screen が使うデバイスの名前。画面を開く合図は、このデバイスに送る | なし |  |  | serve |
+| `WARIFURI_SCREEN_MAC_USER` | Mac の画面を開ける Tailscale のユーザー(ログイン名)。ほかのユーザーには、ページも画面も出さない | なし |  |  | mac-screen |
 | `WARIFURI_DESK_OWNER_AUTH` | デスクの画面(KasmVNC)の、操作できる利用者。user:password の形。本人がデスクを引き継いだときだけ使い、ブラウザには渡さない | なし |  | 秘密 | serve |
 | `WARIFURI_DESK_VIEWER_AUTH` | デスクの画面(KasmVNC)の、見るだけの利用者。user:password の形。ブラウザには渡さない | なし |  | 秘密 | serve |
 | `WARIFURI_DISCORD_TOKEN` | 秘書の質問、朝の報告、失敗を Discord に送るボットのトークン。ファイル(_FILE)なら、トークンだけか DISCORD_BOT_TOKEN= の1行を置く。WARIFURI_DISCORD_CHANNEL と一緒に設定すると送る | なし |  | 秘密 | serve、secretary |

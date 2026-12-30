@@ -1,0 +1,19 @@
+:root { color-scheme: dark; --bar: 64px; }
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; overflow: hidden; overscroll-behavior: none; background: #111418; color: #e8eaed; font: 16px/1.5 -apple-system, 'Hiragino Sans', 'Noto Sans JP', sans-serif; }
+body { display: flex; flex-direction: column; height: 100dvh; padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left); }
+#screen { flex: 1 1 0; min-height: 0; touch-action: none; }
+#say { position: absolute; left: 0; right: 0; top: 38%; margin: 0; padding: 0 24px; text-align: center; }
+#say:empty, [hidden] { display: none !important; }
+#login { position: absolute; z-index: 1; left: 16px; right: 16px; top: max(24px, 14dvh); max-width: 420px; margin: auto; padding: 20px; border-radius: 16px; background: #23282e; display: grid; gap: 14px; }
+h1 { margin: 0; font-size: 20px; }
+label { display: grid; gap: 4px; font-size: 14px; }
+input { height: 46px; padding: 0 12px; border: 1px solid #59616b; border-radius: 8px; background: #14181c; color: inherit; font-size: 16px; }
+footer { flex: none; display: flex; align-items: center; gap: 8px; min-height: var(--bar); padding: 8px 12px calc(8px + env(safe-area-inset-bottom)); background: #1b2026; }
+#left { flex: 1; min-width: 0; font-size: 13px; color: #b3bac2; font-variant-numeric: tabular-nums; }
+button { min-height: 46px; padding: 0 12px; border: 1px solid #59616b; border-radius: 8px; background: none; color: inherit; font: inherit; font-size: 15px; font-weight: 600; white-space: nowrap; touch-action: manipulation; }
+button.main { border-color: transparent; background: #3478b0; color: #fff; }
+button[aria-pressed="true"] { background: #3b444e; }
+button:disabled { opacity: .45; }
+/* Where the phone's keyboard types: there, but not seen. 16px, so that Safari does not zoom in. */
+#typed { position: fixed; bottom: 0; left: 0; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; font-size: 16px; }

@@ -131,7 +131,7 @@ export const SETTINGS = [
     flag: 'url',
     section: 'client',
     about: '使う機械から見たサーバーの URL。/mcp は付けない。connect が書き、タスク確認のフックが読む',
-    commands: CLIENT,
+    commands: [...CLIENT, 'mac-screen'],
     check: httpUrl,
   },
   {
@@ -141,7 +141,7 @@ export const SETTINGS = [
     def: (home) => path.join(home, 'device.key'),
     defText: 'WARIFURI_HOME/device.key',
     path: true,
-    commands: CLIENT,
+    commands: [...CLIENT, 'mac-screen'],
   },
   {
     name: 'WARIFURI_SERVER_DEVICES',
@@ -377,6 +377,22 @@ export const SETTINGS = [
     about: 'デスクの画面(KasmVNC)の場所。http://127.0.0.1:ポート の形で、この機械の中に届くようにする。WARIFURI_DESK_OWNER_AUTH と WARIFURI_DESK_VIEWER_AUTH と一緒に設定すると、Web 画面のデスクのタブで画面を見て、引き継げる',
     commands: ['serve'],
     check: (v) => (/^http:\/\/(127\.0\.0\.1|localhost|\[::1\]):\d{1,5}\/?$/.test(v) ? null : 'must be http://127.0.0.1:<port>'),
+  },
+  {
+    name: 'WARIFURI_SCREEN_MAC_URL',
+    about: 'デスクから開く Mac の画面のページ。https://ホスト名:ポート の形で、Mac の warifuri mac-screen が tailscale serve で出す。サーバーと Mac の両方に、同じ値を書く。WARIFURI_SCREEN_MAC_DEVICE と一緒に設定するまで、Mac の画面は開けない',
+    commands: ['serve', 'mac-screen'],
+    check: (v) => (/^https:\/\/[A-Za-z0-9.-]+(:\d{1,5})?\/?$/.test(v) ? null : 'must be https://<host>[:<port>]'),
+  },
+  {
+    name: 'WARIFURI_SCREEN_MAC_DEVICE',
+    about: 'Mac の warifuri mac-screen が使うデバイスの名前。画面を開く合図は、このデバイスに送る',
+    commands: ['serve'],
+  },
+  {
+    name: 'WARIFURI_SCREEN_MAC_USER',
+    about: 'Mac の画面を開ける Tailscale のユーザー(ログイン名)。ほかのユーザーには、ページも画面も出さない',
+    commands: ['mac-screen'],
   },
   {
     name: 'WARIFURI_DESK_OWNER_AUTH',
