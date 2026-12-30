@@ -654,6 +654,21 @@ export function createWeb({
     if (action !== 'open' && action !== 'close') return res.status(400).json({ error: 'action must be open or close' });
     return res.json(action === 'open' ? screens.open() : screens.close());
   });
+  // 終わった: the person did what an agent asked for on a screen; the agent that waits hears of it.
+  // On Linux the controls the person took go back first, so that it can go on at once.
+  api.post('/desk/finish', sameOrigin, smallJson, async (req, res, next) => {
+    const screen = req.body?.screen;
+    if (!Object.hasOwn(SCREENS, screen ?? '')) return res.status(400).json({ error: 'screen must be mac or linux' });
+    try {
+      if (screen === 'linux' && desk?.relay && (await desk.read()).holder === 'owner') {
+        await desk.give();
+        await desk.relay.sync();
+      }
+      return res.json({ finished: screens.finish(screen) });
+    } catch (err) {
+      return next(err);
+    }
+  });
 
   // デスク: who holds the work machine's controls (none, secretary, owner), the errand a worker
   // is on, how the last one ended, and whether the window can be reached at all.

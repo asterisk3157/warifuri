@@ -268,11 +268,12 @@ Mac の画面を開けるのは、これが動いているあいだです。ロ�
 
 ### 3. 作業中の知らせ
 
-Mac の Claude Code の `~/.claude/settings.json` にフックを足すと、Claude がブラウザや画面を操作しているあいだ、札が自動で出ます。送るのは、作業中、操作待ち、終わりの3つです。会話の中身は送りません。
+Mac の Claude Code の `~/.claude/settings.json` にフックを足すと、Claude がブラウザや画面を操作しているあいだ、札が自動で出ます。送るのは、作業中、操作待ち、終わりの3つです。会話の中身は送りません。`PreToolUse` は、ユーザーが Mac の画面を操作しているあいだ、Claude が画面を撮ったり読んだりするのを止めます。
 
 ```json
 {
   "hooks": {
+    "PreToolUse": [{ "matcher": "mcp__(claude-in-chrome|computer-use)__.*", "hooks": [{ "type": "command", "command": "warifuri hook screen" }] }],
     "PostToolUse": [{ "matcher": "mcp__(claude-in-chrome|computer-use)__.*", "hooks": [{ "type": "command", "command": "warifuri hook screen" }] }],
     "Notification": [{ "hooks": [{ "type": "command", "command": "warifuri hook screen" }] }],
     "Stop": [{ "hooks": [{ "type": "command", "command": "warifuri hook screen" }] }],
@@ -281,11 +282,11 @@ Mac の Claude Code の `~/.claude/settings.json` にフックを足すと、Cla
 }
 ```
 
-ほかのエージェントは、`screen` の道具で同じことを知らせます。操作を頼むときは、返ってきた URL を、してほしいことと一緒にユーザーに渡します。
+ほかのエージェントは、`screen` の道具で同じことを知らせます。操作を頼むときは、開いてほしいページを前に出しておき、返ってきた URL を、してほしいことと一緒にユーザーに渡します。ユーザーが札の「終わった」を押すと、待っていたエージェントが続きを始めます。
 
 ### 4. 動作の確認
 
-iPhone の Tailscale をつないで `/desk/mac` を開き、「Mac の画面を開く」を押します。Mac のユーザー名とパスワードを入れて画面が出れば、つながっています。10分たつか、「終わって閉じる」を押すと閉じます。開けないときは、理由が札に出ます。
+iPhone の Tailscale をつないで `/desk/mac` を開き、「Mac の画面を開く」を押します。Mac のユーザー名とパスワードを入れて画面が出れば、つながっています。10分たつか、「画面を閉じる」を押すと閉じます。開けないときは、理由が札に出ます。
 
 ## Discord
 

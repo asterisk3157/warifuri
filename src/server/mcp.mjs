@@ -32,7 +32,7 @@ import { createOAuth } from './oauth.mjs';
 import { scopedRegistrar, prepAllowed } from './scope.mjs';
 import { agentRegistrar, agentHeld, agentUnseen, AGENT_API } from './agent-scope.mjs';
 import { hides, isAgentScope, isGuestScope, seesProfile, writesProfile } from '../ledger/scope.mjs';
-import { createScreens, SCREENS, SIGNALS } from '../desk/screens.mjs';
+import { createScreens, FRONTS, SCREENS, SIGNALS } from '../desk/screens.mjs';
 import { rateLimit } from './limit.mjs';
 import { createWeb } from './web.mjs';
 import { githubWebhook } from './github.mjs';
@@ -787,6 +787,7 @@ function registerWriteTools(server, ledger, device, { write, writer, knowledge, 
 
   // デスク: an agent says what it does on a screen, so that the person finds it there. It opens
   // nothing: only the person, logged in on the Web screens, does.
+  const readOnlyWait = { readOnlyHint: true, openWorldHint: false };
   if (screens) {
     tool(
       'screen',
@@ -796,14 +797,28 @@ function registerWriteTools(server, ledger, device, { write, writer, knowledge, 
         'finished. text: one line, at most 100 characters: with needs_you what to press (required), with working what you do. ' +
         'Never a password, a code or anything private. Returns { screen, state, url }: put the url in your message to the ' +
         'person together with what to press. It opens after their login only, and the picture of the Mac shows only once ' +
-        'they press the button there; you cannot open or see it.',
-      { screen: z.enum(Object.keys(SCREENS)), state: z.enum(SIGNALS), text: z.string().optional() },
+        'they press the button there; you cannot open or see it. Before needs_you, leave the page or window they need in ' +
+        'front (the tab active in its window); front: chrome brings Chrome to the front when they open the Mac. needs_you ' +
+        'also returns ask: wait for the person by it with screen_wait, and until that says finished take no picture of the ' +
+        'screen, read nothing on it and touch nothing there, since they may be typing a password. Do not read password ' +
+        'fields afterwards either. ask as an argument: with needs_you to word yours anew, with working or done to take it back.',
+      { screen: z.enum(Object.keys(SCREENS)), state: z.enum(SIGNALS), text: z.string().optional(), front: z.enum(FRONTS).optional(), ask: z.string().optional() },
       async (args) => {
-        const out = screens.signal({ ...args, by: device.name });
+        const out = screens.tell({ ...args, by: device.name });
         if (out.problems) return refusal(out.problems);
-        return result({ screen: args.screen, state: args.state, url: `${(publicUrl ?? '').replace(/\/+$/, '')}/desk/${args.screen}` });
+        return result({ screen: args.screen, state: args.state, url: `${(publicUrl ?? '').replace(/\/+$/, '')}/desk/${args.screen}`, ask: out.ask });
       },
       { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+    );
+    tool(
+      'screen_wait',
+      'Wait until the person has done what you asked for with screen needs_you. Answers as soon as they press 終わった, or after ' +
+        'about 25 seconds: { state }. waiting: call it again. finished: go on, and look for yourself whether it worked. ' +
+        'dropped, lapsed or unknown: nobody will answer this ask any more. In Claude Code, instead of calling it again and again, ' +
+        'run `warifuri screen-wait <ask>` in the background: it ends when they press it.',
+      { ask: z.string() },
+      async ({ ask }) => result(await screens.waitAsk(ask)),
+      readOnlyWait,
     );
   }
 
@@ -2129,12 +2144,15 @@ function apiRouter(ledger, limit, secretaryRuns = () => false, home = null, publ
     }
     next();
   });
-  router.get('/screens/mac', async (req, res) => {
+  const answerLate = async (res, fn) => {
     const gone = new AbortController();
     res.on('close', () => gone.abort());
-    const out = await screens.ask(typeof req.query.have === 'string' && req.query.have !== '' ? req.query.have : null, gone.signal);
+    const out = await fn(gone.signal);
     if (!gone.signal.aborted) res.json(out);
-  });
+  };
+  router.get('/screens/mac', (req, res) =>
+    answerLate(res, (off) => screens.ask(typeof req.query.have === 'string' && req.query.have !== '' ? req.query.have : null, req.query.hold === '1', off)));
+  router.get('/screens/wait', (req, res) => answerLate(res, (off) => screens.waitAsk(String(req.query.ask ?? ''), off)));
   router.post('/screens/mac', screenJson, (req, res) => {
     res.json(screens.answer(req.body ?? {}));
   });

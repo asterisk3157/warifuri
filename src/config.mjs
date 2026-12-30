@@ -131,7 +131,7 @@ export const SETTINGS = [
     flag: 'url',
     section: 'client',
     about: '使う機械から見たサーバーの URL。/mcp は付けない。connect が書き、タスク確認のフックが読む',
-    commands: [...CLIENT, 'mac-screen'],
+    commands: [...CLIENT, 'mac-screen', 'screen-wait'],
     check: httpUrl,
   },
   {
@@ -141,7 +141,7 @@ export const SETTINGS = [
     def: (home) => path.join(home, 'device.key'),
     defText: 'WARIFURI_HOME/device.key',
     path: true,
-    commands: [...CLIENT, 'mac-screen'],
+    commands: [...CLIENT, 'mac-screen', 'screen-wait'],
   },
   {
     name: 'WARIFURI_SERVER_DEVICES',

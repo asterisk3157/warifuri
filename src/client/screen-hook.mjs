@@ -5,12 +5,18 @@
 // A tool that moves the browser or the screen says `working`, at most once a minute for a
 // conversation. Its Notification (it waits for the person) says `needs_you`, and its Stop or
 // SessionEnd says `done`; both only for a conversation that used the screen, kept in a small
-// file. Like the other hooks it never stops the agent: whatever fails, it says nothing.
+// file. Whatever fails there, it says nothing and lets the agent go on.
+//
+// Before such a tool runs (PreToolUse) it is refused while the person is at the screen: the
+// helper (src/client/mac-screen.mjs) keeps a small file for that time, so no picture is taken and
+// no page is read while they type a password. It holds for the tools of SCREEN_MATCHER in Claude
+// Code on this Mac, and for nothing else.
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { TIMEOUT_MS } from './gate.mjs';
+import { TIMEOUT_MS, denyOutput } from './gate.mjs';
 
+export const SCREEN_HOLD_FILE = 'screen-hold.json';
 export const SCREEN_STATE_FILE = 'screen-hook.json';
 export const SCREEN_MATCHER = 'mcp__(claude-in-chrome|computer-use)__.*';
 const TOOL = new RegExp(`^${SCREEN_MATCHER}$`);
@@ -36,8 +42,23 @@ export function screenWord(payload, kept, now) {
   }
 }
 
-export async function decideScreen(payload, { url, key, screenFile }, { fetchImpl = fetch, timeoutMs = TIMEOUT_MS, now = Date.now(), platform = process.platform } = {}) {
-  if (!url || !key || !screenFile || platform !== 'darwin') return null;
+const HELD =
+  'ユーザーが Mac の画面を操作しています。パスワードを打っていることがあるので、終わるまで画面を撮ったり、読んだり、操作したりしません。' +
+  'warifuri の screen_wait か、裏で動かす warifuri screen-wait で「終わった」を待ってから続けてください。';
+
+export function isHeld(file, now) {
+  try {
+    return JSON.parse(fs.readFileSync(file, 'utf8')).until > now;
+  } catch (err) {
+    // No file: nobody is there. One that cannot be read says that somebody may be.
+    return err.code !== 'ENOENT';
+  }
+}
+
+export async function decideScreen(payload, { url, key, screenFile, holdFile }, { fetchImpl = fetch, timeoutMs = TIMEOUT_MS, now = Date.now(), platform = process.platform } = {}) {
+  if (platform !== 'darwin') return null;
+  if (payload?.hook_event_name === 'PreToolUse') return holdFile && TOOL.test(String(payload.tool_name)) && isHeld(holdFile, now) ? denyOutput(HELD) : null;
+  if (!url || !key || !screenFile) return null;
   let kept = {};
   try {
     kept = Object.fromEntries(Object.entries(JSON.parse(fs.readFileSync(screenFile, 'utf8'))).filter(([, v]) => now - v?.at < KEEP_MS));

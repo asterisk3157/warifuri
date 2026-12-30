@@ -31,6 +31,7 @@ const VNC_ROOT = path.join(path.dirname(createRequire(import.meta.url).resolve('
 const MAX_MS = 10 * 60_000;
 const READY_MS = 15_000;
 const RETRY_MS = 10_000;
+const HOLD_MS = 2 * 60_000;
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8' };
 
 // The oldest macOS of each major that is taken: Screen Sharing let people in without a password
@@ -61,7 +62,7 @@ function canConnect(port) {
 }
 
 // The page and the WebSocket on 127.0.0.1. url: the address the phone sees. user: the one
-// Tailscale user let in. until(): when it ends (ms). onClose: 終わって閉じる was pressed.
+// Tailscale user let in. until(): when it ends (ms). onClose: 画面を閉じる was pressed.
 export async function openWindow({ url, user, until, vncPort = 5900, backUrl, onClose }) {
   const own = new URL(url);
   const allowed = (req) =>
@@ -156,14 +157,36 @@ export function startServe({ bin, httpsPort, port, readyMs = READY_MS }) {
   });
 }
 
-// The helper itself. settings: { server, key, url, user }. io: what tests replace.
+// Brings an app of this list, and no other, to the front, so that what the agent left there is
+// what the person sees. Best effort: the screen opens without it too.
+const FRONT_APPS = { chrome: 'Google Chrome' };
+const bringFront = (app) => {
+  if (Object.hasOwn(FRONT_APPS, app)) execFileSync('/usr/bin/open', ['-a', FRONT_APPS[app]], { timeout: 5000, stdio: 'ignore' });
+};
+
+// The helper itself. holdFile: where it says to the screen hook of this Mac that the person is at
+// the screen (src/client/screen-hook.mjs), or null. settings: { server, key, url, user }. io: what tests replace.
 // Resolves when `signal` aborts.
-export async function runMacScreen({ server, key, url, user }, { signal, log = () => {}, io = {} } = {}) {
-  const { platform = process.platform, version = macosVersion, bin = tailscaleBin(), vncPort = 5900, fetchImpl = fetch, retryMs = RETRY_MS, maxMs = MAX_MS } = io;
+export async function runMacScreen({ server, key, url, user, holdFile = null }, { signal, log = () => {}, io = {} } = {}) {
+  const { platform = process.platform, version = macosVersion, bin = tailscaleBin(), vncPort = 5900, fetchImpl = fetch, retryMs = RETRY_MS, maxMs = MAX_MS, front = bringFront } = io;
   const base = server.replace(/\/+$/, '');
   const headers = { authorization: `Bearer ${key}`, 'content-type': 'application/json' };
   const httpsPort = Number(new URL(url).port || 443);
   let open = null; // { id, window, serve, timer }
+  // Written again with each answer of the server and with each try to reach it, and lapses by
+  // itself when this helper is gone.
+  let hold = false;
+  const setHold = (on) => {
+    hold = on;
+    if (!holdFile) return;
+    if (!on) {
+      fs.rmSync(holdFile, { force: true });
+      return;
+    }
+    fs.mkdirSync(path.dirname(holdFile), { recursive: true });
+    fs.writeFileSync(`${holdFile}.part`, JSON.stringify({ until: Date.now() + HOLD_MS }), { mode: 0o600 });
+    fs.renameSync(`${holdFile}.part`, holdFile);
+  };
 
   const answer = async (body) => {
     const res = await fetchImpl(`${base}/api/screens/mac`, { method: 'POST', headers, body: JSON.stringify(body), signal: AbortSignal.timeout(10_000) });
@@ -181,7 +204,7 @@ export async function runMacScreen({ server, key, url, user }, { signal, log = (
     log(`closed (${reason})`);
     await answer({ id: was.id, state: 'closed', reason: 'ended' }).catch(() => {});
   };
-  const begin = async (id) => {
+  const begin = async (id, app) => {
     const refuse = (reason) => {
       log(`not opened: ${reason}`);
       return answer({ id, state: 'closed', reason }).catch(() => {});
@@ -190,6 +213,11 @@ export async function runMacScreen({ server, key, url, user }, { signal, log = (
     if (!(await canConnect(vncPort))) return refuse('sharing_off');
     const mine = { id, window: null, serve: null, timer: null, until: Date.now() + maxMs };
     open = mine;
+    try {
+      front(app);
+    } catch {
+      log(`could not bring ${app} to the front`);
+    }
     try {
       mine.window = await openWindow({ url, user, until: () => mine.until, vncPort, backUrl: `${base}/desk/mac`, onClose: () => close('pressed') });
       mine.serve = await startServe({ bin, httpsPort, port: mine.window.port });
@@ -212,18 +240,22 @@ export async function runMacScreen({ server, key, url, user }, { signal, log = (
 
   while (!signal?.aborted) {
     try {
-      const res = await fetchImpl(`${base}/api/screens/mac?have=${encodeURIComponent(open?.id ?? '')}`, {
+      const res = await fetchImpl(`${base}/api/screens/mac?have=${encodeURIComponent(open?.id ?? '')}&hold=${hold ? 1 : 0}`, {
         headers, signal: AbortSignal.any([AbortSignal.timeout(40_000), ...(signal ? [signal] : [])]),
       });
       if (!res.ok) throw new Error(`the server answered ${res.status}`);
-      const { want } = await res.json();
+      const { want, hold: held, front: app } = await res.json();
+      // Held before anything opens, and let go only after it closed.
+      if (held) setHold(true);
       if (want !== (open?.id ?? null)) {
         if (open) await close('closed on the Web screen');
-        if (want) await begin(want);
+        if (want) await begin(want, app);
       }
+      if (!held && hold && !open) setHold(false);
     } catch (err) {
       if (signal?.aborted) break;
       log(err.message);
+      if (hold) setHold(true);
       // Out of the server's reach, 閉じる cannot be heard; the timer still closes what is open.
       await new Promise((resolve) => setTimeout(resolve, retryMs));
     }

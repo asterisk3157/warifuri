@@ -63,7 +63,25 @@ function shownScreens(d) {
   return [...d.screens].sort((a, b) => (b.needs_you ? 2 : inUse(b) ? 1 : 0) - (a.needs_you ? 2 : inUse(a) ? 1 : 0));
 }
 
-const askStrip = (s) => (s.needs_you ? h('p', { class: 'wf-desk-ask', text: s.text }) : null);
+// What to do there, and 終わった when an agent waits to go on.
+let askError = false;
+function askStrip(s, ctx) {
+  if (!s.needs_you) return null;
+  const done = s.ask ? h('button', {
+    type: 'button', class: 'wf-btn-line', data: { key: `finish-${s.id}` }, text: '終わった',
+    onclick: async (e) => {
+      e.currentTarget.disabled = true;
+      askError = false;
+      try {
+        await ctx.api('/desk/finish', { method: 'POST', body: { screen: s.id } });
+      } catch {
+        askError = true;
+      }
+      await ctx.refresh();
+    },
+  }) : null;
+  return h('div', { class: 'wf-desk-ask' }, h('p', null, h('span', { text: s.text }), askError && s.ask ? h('span', { class: 'wf-desk-ask-error', role: 'alert', text: '知らせられませんでした' }) : null), done);
+}
 
 function saidLines(s, now) {
   const out = [h('p', { class: 'wf-desk-who', text: s.needs_you ? '操作待ち' : s.working ? '作業中' : '待機中' })];
@@ -86,7 +104,7 @@ const WHY = {
 };
 
 function fillMac(el, s, mac, ctx) {
-  const key = JSON.stringify([s, mac, going, macError, Math.floor(Date.now() / 20000)]);
+  const key = JSON.stringify([askError, s, mac, going, macError, Math.floor(Date.now() / 20000)]);
   if (el.dataset.key === key) return;
   el.dataset.key = key;
   const press = async (action) => {
@@ -105,7 +123,7 @@ function fillMac(el, s, mac, ctx) {
   let acts = [];
   let hint = macError || (mac.why ? WHY[mac.why] ?? '' : '');
   if (mac.state === 'open') {
-    acts = [h('a', { class: 'wf-btn-primary', href: mac.url, rel: 'noreferrer', text: '画面を表示' }), button('終わって閉じる', () => press('close'), { primary: false })];
+    acts = [h('a', { class: 'wf-btn-primary', href: mac.url, rel: 'noreferrer', text: '画面を表示' }), button('画面を閉じる', () => press('close'), { primary: false })];
     hint = `あと${Math.max(1, Math.ceil((new Date(mac.until) - Date.now()) / 60000))}分で閉じます`;
   } else if (mac.state === 'asked') {
     acts = [button('開いています', null, { disabled: true }), button('やめる', () => press('close'), { primary: false })];
@@ -115,7 +133,7 @@ function fillMac(el, s, mac, ctx) {
     if (!mac.here) hint = 'Mac につながりません。スリープ中か、ネットワークが切れています';
   }
   el.replaceChildren(...[
-    askStrip(s),
+    askStrip(s, ctx),
     h('div', { class: 'wf-desk-info' },
       h('div', { class: 'wf-desk-status' }, ONLY ? null : h('h2', { text: s.name }), ...saidLines(s, new Date())),
       h('div', { class: 'wf-desk-act' }, ...acts, h('p', { class: 'wf-desk-hint', role: macError ? 'alert' : undefined, text: hint }))),
@@ -141,7 +159,7 @@ function statusLines(d, now) {
 // in place on each reading, so that the frame is not put back in the page.
 function fillInfo(info, d, ctx, s) {
   // Made again only when something on it changed, so that the button keeps its focus.
-  const key = JSON.stringify([s, d.available, d.holder, d.task, d.last, busyPress, pressError, large, Math.floor(Date.now() / 60000)]);
+  const key = JSON.stringify([askError, s, d.available, d.holder, d.task, d.last, busyPress, pressError, large, Math.floor(Date.now() / 60000)]);
   if (info.dataset.key === key) return;
   info.dataset.key = key;
   const owner = d.holder === 'owner';
@@ -179,7 +197,7 @@ function fillInfo(info, d, ctx, s) {
   }) : null;
   // What the desk itself knows (an errand, who holds it), or else what an agent said.
   const lines = d.holder === 'none' && !d.task && inUse(s) ? saidLines(s, new Date()) : statusLines(d, new Date());
-  info.replaceChildren(...[askStrip(s)].filter(Boolean), h('div', { class: 'wf-desk-status' }, ONLY ? null : h('h2', { text: s.name }), ...lines), h('div', { class: 'wf-desk-act' }, button, size, hint));
+  info.replaceChildren(...[askStrip(s, ctx)].filter(Boolean), h('div', { class: 'wf-desk-status' }, ONLY ? null : h('h2', { text: s.name }), ...lines), h('div', { class: 'wf-desk-act' }, button, size, hint));
 }
 
 let latest = null;
@@ -190,7 +208,7 @@ function linuxCard(d, s, ctx) {
   const info = h('div', { class: 'wf-desk-info' });
   if (!d) {
     // An agent works there, but its window is not set: only what it said.
-    info.append(...[askStrip(s), h('div', { class: 'wf-desk-status' }, ONLY ? null : h('h2', { text: s.name }), ...saidLines(s, new Date()))].filter(Boolean));
+    info.append(...[askStrip(s, ctx), h('div', { class: 'wf-desk-status' }, ONLY ? null : h('h2', { text: s.name }), ...saidLines(s, new Date()))].filter(Boolean));
     return { el: h('section', { class: 'wf-surface wf-desk wf-desk-card' }, info), info: null };
   }
   const box = h('div', { class: 'wf-desk-view' });

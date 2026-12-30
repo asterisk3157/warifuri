@@ -17,7 +17,7 @@ import { openLedger } from '../src/ledger/ledger.mjs';
 import { createServer } from '../src/server/mcp.mjs';
 import { createScreens, WORKING_MS, OPEN_MS } from '../src/desk/screens.mjs';
 import { macosOk, openWindow, startServe, runMacScreen } from '../src/client/mac-screen.mjs';
-import { decideScreen } from '../src/client/screen-hook.mjs';
+import { decideScreen, isHeld } from '../src/client/screen-hook.mjs';
 
 const W = { actor: 'human', device: 'test' };
 const URL_MAC = 'https://mac.example.ts.net:8443';
@@ -59,7 +59,7 @@ test('opening: needs the settings and a Mac that waits, ends with time, and a la
   assert.deepEqual([none.open().state, none.mac().can_open], ['closed', false]);
   const s = createScreens({ macUrl: URL_MAC, macDevice: 'laptop', now: () => clock, waitMs: 200 });
   assert.equal(s.open().state, 'closed', 'the Mac is away');
-  const asked = s.ask(null);
+  const asked = s.ask(null, false);
   assert.equal(s.open().state, 'asked');
   const { want } = await asked;
   assert.ok(want);
@@ -69,10 +69,52 @@ test('opening: needs the settings and a Mac that waits, ends with time, and a la
   assert.deepEqual([s.mac().state, s.mac().url], ['open', URL_MAC], 'the address is the setting, not what the Mac says');
   clock += OPEN_MS;
   assert.deepEqual([s.mac().state, s.mac().why], ['closed', 'time']);
-  assert.equal((await s.ask(want)).want, null);
+  assert.equal((await s.ask(want, true)).want, null);
   s.open();
   clock += 31_000;
   assert.equal(s.mac().why, 'no_answer');
+});
+
+test('an ask: a hook cannot clear it, one at a time, and it ends with 終わった or its own agent', async () => {
+  const home = scratch();
+  const s = createScreens({ home, macUrl: URL_MAC, macDevice: 'laptop', waitMs: 100 });
+  const { ask } = s.tell({ screen: 'mac', state: 'needs_you', text: 'ログインする', by: 'laptop', front: 'chrome' });
+  s.signal({ screen: 'mac', state: 'done', by: 'laptop' });
+  s.signal({ screen: 'mac', state: 'working', by: 'laptop' });
+  assert.deepEqual([s.use('mac').needs_you, s.use('mac').text, s.use('mac').ask], [true, 'ログインする', true]);
+  assert.ok(s.tell({ screen: 'mac', state: 'needs_you', text: '別の用' }).problems);
+  assert.equal(s.tell({ screen: 'mac', state: 'needs_you', text: 'ログインを押す', ask }).ask, ask);
+  assert.equal((await s.waitAsk(ask)).state, 'waiting');
+  assert.equal((await createScreens({ home, waitMs: 50 }).waitAsk(ask)).state, 'waiting', 'kept over a restart');
+  const waited = s.waitAsk(ask);
+  assert.equal(s.finish('mac'), true);
+  assert.equal((await waited).state, 'finished');
+  assert.equal(s.finish('mac'), false);
+  assert.equal((await s.waitAsk('ask_none')).state, 'unknown');
+  const second = s.tell({ screen: 'mac', state: 'needs_you', text: 'もう1つ' }).ask;
+  assert.equal(s.tell({ screen: 'mac', state: 'done', ask: second }).ask, null);
+  assert.equal((await s.waitAsk(second)).state, 'dropped');
+});
+
+test('the hold: from the wish to open until 終わった, and its agent cannot take the ask back', async () => {
+  const s = createScreens({ macUrl: URL_MAC, macDevice: 'laptop', waitMs: 50 });
+  await s.ask(null, false);
+  const { ask } = s.tell({ screen: 'mac', state: 'needs_you', text: 'ログインする', front: 'chrome' });
+  assert.equal((await s.ask(null, false)).hold, false, 'only asked for');
+  s.open();
+  const { want, hold, front } = await s.ask(null, false);
+  assert.deepEqual([hold, front], [true, 'chrome']);
+  s.answer({ id: want, state: 'open' });
+  s.close();
+  assert.deepEqual(await s.ask(want, true), { want: null, hold: true, front: 'chrome' }, 'a password may still stand there');
+  assert.ok(s.tell({ screen: 'mac', state: 'done', ask }).problems);
+  s.finish('mac');
+  assert.equal((await s.ask(null, true)).hold, false);
+  // Opened with nothing asked: held while it is open.
+  s.open();
+  assert.equal((await s.ask(null, false)).hold, true);
+  s.close();
+  assert.equal((await s.ask(null, true)).hold, false);
 });
 
 async function start(t, extra = {}) {
@@ -94,10 +136,10 @@ async function start(t, extra = {}) {
   const web = async (at, body, headers = {}) => fetch(`${base}/web/api${at}`, {
     method: body ? 'POST' : 'GET', headers: { cookie, Origin: base, 'Content-Type': 'application/json', ...headers }, body: body && JSON.stringify(body),
   });
-  const tool = async (k, args) => {
+  const tool = async (k, args, name = 'screen') => {
     const client = new Client({ name: 'test', version: '0.0.0' });
     await client.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${k}` } } }));
-    const out = await client.callTool({ name: 'screen', arguments: args });
+    const out = await client.callTool({ name, arguments: args });
     await client.close();
     return out;
   };
@@ -112,6 +154,15 @@ test('the screen tool gives the fixed address, and only the login opens the Mac'
   const seen = await (await s.web('/desk/screens')).json();
   assert.deepEqual(seen.screens.map((x) => [x.id, x.needs_you, x.text, x.by]), [['mac', true, 'チェックを入れる', 'assistant']]);
   assert.equal(seen.linux, null);
+  // 終わった is the login's too, and the agent that waits hears of it.
+  const { ask } = said.structuredContent;
+  const finish = (headers) => fetch(`${s.base}/web/api/desk/finish`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: s.base, ...headers }, body: '{"screen":"mac"}' });
+  assert.equal((await finish({ Authorization: `Bearer ${s.other}` })).status, 401);
+  assert.equal((await finish({ cookie: s.cookie, Origin: 'https://evil.example' })).status, 403);
+  const waited = s.tool(s.other, { ask }, 'screen_wait');
+  assert.deepEqual(await (await finish({ cookie: s.cookie })).json(), { finished: true });
+  assert.deepEqual((await waited).structuredContent, { state: 'finished' });
+  assert.deepEqual(await (await fetch(`${s.base}/api/screens/wait?ask=${ask}`, { headers: { Authorization: `Bearer ${s.key}` } })).json(), { state: 'finished' });
   // A device key opens nothing, and only the Mac's device is told of the wish.
   assert.equal((await fetch(`${s.base}/web/api/desk/mac`, { method: 'POST', headers: { Authorization: `Bearer ${s.key}`, 'Content-Type': 'application/json', Origin: s.base }, body: '{"action":"open"}' })).status, 401);
   assert.equal((await s.web('/desk/mac', { action: 'open' }, { Origin: 'https://evil.example' })).status, 403);
@@ -201,8 +252,11 @@ test('the helper: opens when the person asks, closes when they are done, and not
   const stop = new AbortController();
   const logs = [];
   let version = '26.2';
-  const io = { platform: 'darwin', version: () => version, bin: fakeTailscale(dir), vncPort: await fakeVnc(t), retryMs: 50, maxMs: 60_000 };
-  const run = runMacScreen({ server: s.base, key: s.key, url: URL_MAC, user: 'alex@example.com' }, { signal: stop.signal, log: (l) => logs.push(l), io });
+  const fronted = [];
+  const holdFile = path.join(dir, 'screen-hold.json');
+  const heldNow = () => isHeld(holdFile, Date.now());
+  const io = { front: (a) => fronted.push([a, heldNow()]), platform: 'darwin', version: () => version, bin: fakeTailscale(dir), vncPort: await fakeVnc(t), retryMs: 50, maxMs: 60_000 };
+  const run = runMacScreen({ server: s.base, key: s.key, url: URL_MAC, user: 'alex@example.com', holdFile }, { signal: stop.signal, log: (l) => logs.push(l), io });
   const mac = async () => (await (await s.web('/desk/screens')).json()).mac;
   await until(async () => (await mac()).here);
   // An old macOS does not open.
@@ -210,7 +264,8 @@ test('the helper: opens when the person asks, closes when they are done, and not
   assert.equal((await until(async () => { const m = await mac(); return m.why && m; })).why, 'macos_old');
   assert.equal(fs.existsSync(path.join(dir, 'args')), false);
   version = '26.7.2';
-  await until(async () => (await mac()).here);
+  await until(async () => (await mac()).here && !heldNow());
+  await s.tool(s.other, { screen: 'mac', state: 'needs_you', text: 'ログインする', front: 'chrome' });
   await s.web('/desk/mac', { action: 'open' });
   const open = await until(async () => { const m = await mac(); return m.state === 'open' && m; });
   assert.equal(open.url, URL_MAC);
@@ -225,6 +280,11 @@ test('the helper: opens when the person asks, closes when they are done, and not
   await ended;
   await until(() => logs.some((l) => /^closed/.test(l)));
   await assert.rejects(ask(port, '/'));
+  assert.deepEqual(fronted, [['chrome', true]], 'held before anything opens');
+  await new Promise((r) => setTimeout(r, 200));
+  assert.equal(heldNow(), true, 'closed, but not 終わった');
+  await s.web('/desk/finish', { screen: 'mac' });
+  await until(() => !heldNow());
   stop.abort();
   await run;
 });
@@ -233,7 +293,7 @@ test('the helper closes by its own clock, though the server still wants it open'
   const s = await start(t);
   const stop = new AbortController();
   const logs = [];
-  const io = { platform: 'darwin', version: () => '26.7.2', bin: fakeTailscale(scratch()), vncPort: await fakeVnc(t), retryMs: 50, maxMs: 600 };
+  const io = { front: () => {}, platform: 'darwin', version: () => '26.7.2', bin: fakeTailscale(scratch()), vncPort: await fakeVnc(t), retryMs: 50, maxMs: 600 };
   const run = runMacScreen({ server: s.base, key: s.key, url: URL_MAC, user: 'alex@example.com' }, { signal: stop.signal, log: (l) => logs.push(l), io });
   await until(async () => (await (await s.web('/desk/screens')).json()).mac.here);
   await s.web('/desk/mac', { action: 'open' });
@@ -291,4 +351,37 @@ test('warifuri mac-screen starts, and waits at the server', async (t) => {
   t.after(run.stop);
   await until(async () => run.code !== null || (await (await s.web('/desk/screens')).json()).mac.here, 15_000);
   assert.equal(run.code, null, run.text);
+});
+
+test('the hook keeps the tools off the screen while the person is at it, and only then', async () => {
+  const holdFile = path.join(scratch(), 'screen-hold.json');
+  const hook = (tool, now = Date.now()) => decideScreen({ session_id: 's1', hook_event_name: 'PreToolUse', tool_name: tool }, { holdFile }, { now, platform: 'darwin' });
+  const shot = 'mcp__computer-use__screenshot';
+  assert.equal(await hook(shot), null);
+  fs.writeFileSync(holdFile, JSON.stringify({ until: Date.now() + 60_000 }));
+  assert.equal(JSON.parse(await hook(shot)).hookSpecificOutput.permissionDecision, 'deny');
+  assert.ok(await hook('mcp__claude-in-chrome__read_page'));
+  assert.equal(await hook('Edit'), null);
+  assert.equal(await hook(shot, Date.now() + 61_000), null, 'it lapses when the helper is gone');
+  fs.writeFileSync(holdFile, '{');
+  assert.ok(await hook(shot), 'one that cannot be read holds');
+});
+
+test('warifuri screen-wait ends when the person presses 終わった', async (t) => {
+  const s = await start(t);
+  const home = scratch();
+  const file = path.join(home, 'device.key');
+  fs.writeFileSync(file, s.key, { mode: 0o600 });
+  const { ask } = (await s.tool(s.key, { screen: 'mac', state: 'needs_you', text: 'ログインする' })).structuredContent;
+  const env = { WARIFURI_HOME: home, WARIFURI_DEVICE_KEY_FILE: file, WARIFURI_SERVER_URL: s.base };
+  const run = command(['screen-wait', ask], env);
+  t.after(run.stop);
+  await new Promise((r) => setTimeout(r, 1200));
+  assert.equal(run.code, null, run.text);
+  await s.web('/desk/finish', { screen: 'mac' });
+  await until(() => run.code !== null, 15_000);
+  assert.deepEqual([run.code, run.text.trim()], [0, 'finished']);
+  const none = command(['screen-wait', 'ask_none'], env);
+  await until(() => none.code !== null, 15_000);
+  assert.equal(none.code, 1);
 });
