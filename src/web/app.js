@@ -3,6 +3,7 @@
 // render(data, ctx), nav?(ctx), busy?(), refreshMs?() (when it wants to be read more often) }.
 
 import { h, icon, machinePicture, soonBadge, hhmm2, ago, phone, PHONE } from './ui.js';
+import { moves, seats, slideMenu, stopScreen, bringScreen, sendDialog } from './motion.js';
 import calendar from './pages/calendar.js';
 import tasks from './pages/tasks.js';
 import checks from './pages/checks.js';
@@ -152,18 +153,10 @@ function deskButton() {
 function tabBar() {
   const tabs = [calendarItem(), tasksItem(), secretaryItem(), serverItem()].filter(Boolean);
   const at = tabs.findIndex((t) => t.getAttribute('aria-current'));
-  const bar = h('div', { class: ['wf-tabs', at < 0 && 'wf-tabs-none'], data: { at } }, h('i', { class: 'wf-tabs-mark', 'aria-hidden': 'true' }), ...tabs);
+  const bar = h('div', { class: ['wf-tabs', at < 0 && 'wf-tabs-none'] }, h('i', { class: 'wf-tabs-mark', 'aria-hidden': 'true' }), ...tabs);
   bar.style.setProperty('--n', tabs.length);
   bar.style.setProperty('--at', Math.max(at, 0));
   return bar;
-}
-
-// The mark goes from the tab left to the one pressed: only a transform, which costs little to draw.
-function slideMark(from) {
-  const bar = nav.querySelector('.wf-tabs');
-  const to = Number(bar.dataset.at);
-  if (from === undefined || from < 0 || to < 0 || from === to || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-  bar.firstChild.animate([{ transform: `translateX(${(from - to) * 48}px)` }, { transform: 'none' }], { duration: 180, easing: 'cubic-bezier(.2,.8,.2,1)' });
 }
 
 const phoneNav = () => [topButton(), tabBar(), deskButton()];
@@ -185,9 +178,9 @@ function renderNav() {
   nav.className = small ? 'wf-nav-phone' : page.nav ? 'wf-nav-settings' : '';
   // Drawn again only when something on it changed: a finger may be on it.
   if (small && items.length === nav.children.length && items.every((el, i) => el.isEqualNode(nav.children[i]))) return;
-  const from = nav.querySelector('.wf-tabs')?.dataset.at;
+  const was = small && moves() ? seats(nav) : null;
   nav.replaceChildren(...items);
-  if (small) slideMark(from === undefined ? undefined : Number(from));
+  if (was) slideMenu(nav, was);
 }
 
 // What a screen gets to draw with. A screen left behind (go) can no longer draw or read.
@@ -211,6 +204,8 @@ function draw(scrolls = scrollsNow()) {
       el.scrollLeft = left;
     }
   }
+  // While the screen moves, a sheet in it would lie under the tabs.
+  if (main.querySelector('[aria-modal]')) stopScreen();
   if (focused) main.querySelector(`[data-key="${CSS.escape(focused)}"]`)?.focus();
   if (state.data) state.first = false;
   renderNav();
@@ -248,8 +243,10 @@ let built = state.about?.build;
 // A lost login, a lost server and new screens on the server all need a real load.
 const swift = (name) => SWIFT.includes(name) && SWIFT.includes(NAME) && !state.login && !state.offline && state.about?.build === built;
 
-// Draws the screen of the address in place of the one shown.
-function go() {
+// Draws the screen of the address in place of the one shown. moving: false for the way back and
+// forward, where the browser may show a movement of its own.
+function go(moving) {
+  const from = NAME;
   if (state.data) kept.set(NAME, { data: state.data, lastOk: state.lastOk, scrolls: scrollsNow() });
   page.leave?.();
   if (layer.childElementCount) closeLayer();
@@ -262,6 +259,8 @@ function go() {
   Object.assign(state, { data: had?.data ?? null, lastOk: had?.lastOk ?? null, first: !had });
   shownPath = location.pathname;
   draw(had?.scrolls ?? []);
+  if (moving) bringScreen(main, from, NAME);
+  else stopScreen();
   refresh();
 }
 
@@ -278,11 +277,13 @@ document.addEventListener('click', (e) => {
     return;
   }
   history.pushState(null, '', to.pathname + to.hash);
-  go();
+  go(true);
 });
+// Safari shows what is pressed (:active) only on a page that listens for touches.
+document.addEventListener('touchstart', () => {}, { passive: true });
 window.addEventListener('popstate', () => {
   if (location.pathname === shownPath) return; // Only the part after # (設定).
-  if (swift(nameNow())) go();
+  if (swift(nameNow())) go(false);
   else location.reload();
 });
 
@@ -341,6 +342,7 @@ function openAbout(what, opener) {
 
 let layerKeys = null;
 function closeLayer(opener) {
+  sendDialog(layer);
   layer.replaceChildren();
   document.removeEventListener('keydown', layerKeys, true);
   // The tabs are drawn again on each reading, so the one pressed may be gone.

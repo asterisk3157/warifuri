@@ -3,6 +3,7 @@
 // booking pressed in a sheet from the bottom.
 
 import { h, s, skel, soonBadge, hhmm, mdw, dayStart, addDays, isoLocal, profileColor, tint, phone, WEEKDAYS } from '../ui.js';
+import { sendSheet } from '../motion.js';
 import { renderRichNote } from '../md.js';
 import { parseRoute, renderRoute } from '../route.js';
 import { GOOGLE_G } from '../google-mark.js';
@@ -316,6 +317,7 @@ function startAtNow(grid, day, ctx) {
 function renderPhone(data, ctx) {
   const close = () => {
     const back = view.opener;
+    sendSheet();
     view.sel = null;
     ctx.rerender();
     document.querySelector(`[data-key="${CSS.escape(back ?? '')}"]`)?.focus({ preventScroll: true });

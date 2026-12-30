@@ -13,6 +13,7 @@
 // and goals with nothing open left, are out of sight until they are asked for.
 
 import { h, s, skel, profileColor, dueDay, daysFrom, md, mdw, hhmm2, phone } from '../ui.js';
+import { sendSheet } from '../motion.js';
 import { layoutFlow, arrowHead } from '../flow.js';
 
 const view = {
@@ -177,6 +178,11 @@ function closePanel() {
       el?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
     }
   };
+  if (phone()) {
+    sendSheet();
+    done();
+    return;
+  }
   view.closing = true;
   document.querySelector('.wf-tk-panel')?.classList.add('wf-tk-panel-out');
   document.querySelector('.wf-tk-veil')?.classList.add('wf-tk-veil-out');
