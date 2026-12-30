@@ -274,7 +274,7 @@ test('the Web screens: デスク, its state, the controls, and the window passed
 });
 
 test('the Linux screen has the same parts, in the same order and words, as the Mac\'s', () => {
-  const read = (p) => fs.readFileSync(new URL(p, import.meta.url), 'utf8');
+  const read = (p) => fs.readFileSync(new URL(p, import.meta.url), 'utf8').replaceAll('\r\n', '\n'); // as git writes them on Windows
   const body = (html) => html.slice(html.indexOf('<body>')).replace(/<form[\s\S]*?<\/iframe>\n/, '').replaceAll('Linux', 'Mac');
   assert.equal(body(read('../src/web/linux.html')), body(read('../src/client/mac-screen/index.html')));
 });
