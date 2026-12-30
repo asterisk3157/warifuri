@@ -253,6 +253,19 @@ test('the Mac\'s page: named phones, and no other machine of the same user', asy
   s.ws.terminate();
 });
 
+test('tailscale behind a shell script: the program itself ends too', { skip: process.platform === 'win32' }, async () => {
+  const dir = scratch();
+  const real = path.join(dir, 'real');
+  const bin = path.join(dir, 'tailscale');
+  fs.writeFileSync(real, `#!/bin/sh\necho $$ > "${dir}/pid"\necho https://my-mac.example.ts.net:8443/\nsleep 20\n`, { mode: 0o755 });
+  fs.writeFileSync(bin, `#!/bin/sh\n"${real}" "$@"\n`, { mode: 0o755 });
+  const serve = await startServe({ bin, httpsPort: 8443, port: 9 });
+  const pid = Number(fs.readFileSync(path.join(dir, 'pid'), 'utf8'));
+  serve.stop();
+  await serve.ended;
+  await until(() => { try { process.kill(pid, 0); return false; } catch { return true; } });
+});
+
 // A stand-in for the tailscale command: says what it serves, and stays.
 const fakeTailscale = (dir, says = 'https://mac.example.ts.net:8443') => {
   const file = path.join(dir, 'tailscale');
