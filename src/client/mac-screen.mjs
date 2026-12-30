@@ -23,10 +23,12 @@ import http from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { spawn, execFileSync } from 'node:child_process';
+import { spawn, execFile, execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { WebSocketServer } from 'ws';
+import { Incoming, lighten } from './mac-lighter.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PAGE = path.join(HERE, 'mac-screen');
@@ -53,6 +55,19 @@ export function macosOk(version) {
 const macosVersion = () => execFileSync('/usr/bin/sw_vers', ['-productVersion'], { encoding: 'utf8' });
 const tailscaleBin = () => ['/usr/local/bin/tailscale', '/opt/homebrew/bin/tailscale', '/Applications/Tailscale.app/Contents/MacOS/Tailscale'].find((p) => fs.existsSync(p)) ?? 'tailscale';
 
+// 2 when the picture Screen Sharing sends has two pixels for each point of the displays, else 1.
+async function scaleOfMac(w) {
+  const ask = "ObjC.import('AppKit'); JSON.stringify($.NSScreen.screens.js.map((s) => [s.frame.origin.x, s.frame.size.width]))";
+  try {
+    const { stdout } = await promisify(execFile)('/usr/bin/osascript', ['-l', 'JavaScript', '-e', ask], { timeout: 5000 });
+    const all = JSON.parse(stdout);
+    const wide = Math.max(...all.map(([x, n]) => x + n)) - Math.min(...all.map(([x]) => x));
+    return w / wide >= 1.6 ? 2 : 1;
+  } catch {
+    return 1;
+  }
+}
+
 function canConnect(port) {
   return new Promise((resolve) => {
     const s = net.connect({ host: '127.0.0.1', port, timeout: 2000 });
@@ -67,13 +82,15 @@ function canConnect(port) {
 // The page and the WebSocket on 127.0.0.1. url: the address the phone sees. user: the one
 // Tailscale user let in, phones: the addresses let in (none: all of that user's). account: the
 // Mac's user, written into the login. until(): when it ends (ms). onClose: 操作を返す was pressed.
-export async function openWindow({ url, user, phones = [], account = '', until, vncPort = 5900, backUrl, onClose }) {
+// scaleOf: how much smaller the picture goes out (mac-lighter.mjs).
+export async function openWindow({ url, user, phones = [], account = '', until, vncPort = 5900, backUrl, onClose, scaleOf = scaleOfMac, log = () => {} }) {
+  let light = true; // off once it failed: the next connection takes the picture as it comes
   const own = new URL(url);
   const allowed = (req) =>
     String(req.headers['tailscale-user-login'] ?? '').toLowerCase() === user.toLowerCase() && req.headers.host === own.host
     && (!phones.length || phones.includes(req.headers['x-forwarded-for']));
   const guard = {
-    'Content-Security-Policy': `default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' wss://${own.host}; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
+    'Content-Security-Policy': `default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' wss://${own.host}; frame-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`,
     'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'Cache-Control': 'no-store',
   };
   const say = (res, status, text, type = 'text/plain; charset=utf-8') => res.writeHead(status, { ...guard, 'Content-Type': type }).end(text);
@@ -86,6 +103,12 @@ export async function openWindow({ url, user, phones = [], account = '', until, 
       onClose();
       return undefined;
     }
+    // The login form is really sent, so that the phone offers to keep the password; its fields have
+    // no names, so that nothing of them is in it. Whatever comes is not read.
+    if (req.method === 'POST' && name === '/login') {
+      req.resume();
+      return res.writeHead(204, guard).end();
+    }
     if (req.method !== 'GET') return say(res, 405, 'method not allowed');
     if (name === '/state') return say(res, 200, JSON.stringify({ left_ms: Math.max(0, until() - Date.now()), back: backUrl, account }), 'application/json');
     // The page's own files, and noVNC's scripts. A name holds no `..`.
@@ -93,7 +116,7 @@ export async function openWindow({ url, user, phones = [], account = '', until, 
       : /^\/(page\.(js|css)|touch\.js)$/.test(name) ? path.join(PAGE, name)
         : /^\/novnc\/(core|vendor)(\/[A-Za-z0-9_-]+)*\/[A-Za-z0-9_-]+\.js$/.test(name) ? path.join(VNC_ROOT, name.slice('/novnc'.length)) : null;
     if (!file) return say(res, 404, 'not found');
-    return fs.readFile(file, (err, body) => (err ? say(res, 404, 'not found') : say(res, 200, body, TYPES[path.extname(file)])));
+    return fs.readFile(file, (err, body) => (err ? say(res, 404, 'not found') : res.writeHead(200, { ...guard, 'Content-Type': TYPES[path.extname(file)], ...(name.startsWith('/novnc/') && { 'Cache-Control': 'private, max-age=86400' }) }).end(body)));
   });
   const sockets = new WebSocketServer({ noServer: true, perMessageDeflate: false, maxPayload: 1024 * 1024 });
   server.on('upgrade', (req, socket, head) => {
@@ -108,8 +131,23 @@ export async function openWindow({ url, user, phones = [], account = '', until, 
         vnc.destroy();
         ws.close();
       };
-      ws.on('message', (data) => vnc.write(data));
       ws.on('close', end).on('error', end);
+      vnc.on('close', end).on('error', end);
+      vnc.setNoDelay(true);
+      if (light) {
+        const mac = new Incoming(vnc);
+        const phone = new Incoming();
+        vnc.on('data', (d) => mac.push(d)).on('close', () => mac.end());
+        ws.on('message', (d) => phone.push(d)).on('close', () => phone.end());
+        const out = (d) => new Promise((resolve) => { ws.send(d, () => resolve()); });
+        lighten({ mac: { in: mac, out: (d) => { vnc.write(d); } }, phone: { in: phone, out }, scaleOf }).then((did) => {
+          if (did.error) light = false;
+          log(`picture ${did.size || 'none'} 1/${did.scale}${did.whole ? ' as it came' : ''}: ${did.frames} frames, ${(mac.total / 1e6).toFixed(1)} MB from the Mac, ${(did.sent / 1e6).toFixed(1)} MB sent, ${Math.round(did.ms / Math.max(1, did.frames))} ms each, encodings ${JSON.stringify(did.seen)}${did.error ? `, failed: ${did.error}` : ''}`);
+          end();
+        });
+        return;
+      }
+      ws.on('message', (data) => vnc.write(data));
       // The screen comes faster than a phone may take it: it waits while much is still unsent.
       vnc.on('data', (data) => {
         ws.send(data, () => {
@@ -117,7 +155,6 @@ export async function openWindow({ url, user, phones = [], account = '', until, 
         });
         if (ws.bufferedAmount > 4 * 1024 * 1024) vnc.pause();
       });
-      vnc.on('close', end).on('error', end);
     });
   });
   await new Promise((resolve, reject) => {
@@ -231,7 +268,7 @@ export async function runMacScreen({ server, key, url, user, phones = [], holdFi
       log(`could not bring ${app} to the front`);
     }
     try {
-      mine.window = await openWindow({ url, user, phones, account: os.userInfo().username, until: () => mine.until, vncPort, backUrl: `${base}/desk/mac`, onClose: () => close('pressed') });
+      mine.window = await openWindow({ url, user, phones, account: os.userInfo().username, until: () => mine.until, vncPort, backUrl: `${base}/desk/mac`, onClose: () => close('pressed'), log, ...(io.scaleOf && { scaleOf: io.scaleOf }) });
       mine.serve = await startServe({ bin, httpsPort, port: mine.window.port });
       const { until } = await answer({ id, state: 'open' });
       // No longer wanted by the time it was open.

@@ -1,7 +1,7 @@
 // The Mac's screen on the phone (src/client/mac-screen.mjs serves this page). noVNC draws it and
 // sends what is pressed; what the fingers mean is in touch.js. The user name and the password go
 // to the Mac's Screen Sharing alone, and the password is dropped here as soon as it is handed
-// over. What is typed is sent letter by letter, and kept nowhere.
+// over; keeping it is left to the phone's own passwords. What is typed is sent letter by letter, and kept nowhere.
 
 import RFB from '/novnc/core/rfb.js';
 import { createTouch, keepIn, moved } from '/touch.js';
@@ -76,14 +76,17 @@ function connect() {
 }
 $('again').addEventListener('click', connect);
 
-$('login').addEventListener('submit', (e) => {
-  e.preventDefault();
+// The form goes on to be sent (without its fields, which have no names): it is what makes the
+// phone offer to keep the password. So the field is emptied only after that.
+$('login').addEventListener('submit', () => {
   tried = true;
   rfb?.sendCredentials({ username: $('user').value, password: $('password').value });
-  $('password').value = '';
   $('password').blur();
-  $('login').hidden = true;
   say('接続しています');
+  setTimeout(() => {
+    $('login').hidden = true;
+    $('password').value = '';
+  }, 0);
 });
 
 // ---- what is in sight ----

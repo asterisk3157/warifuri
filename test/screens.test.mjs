@@ -232,8 +232,10 @@ test('the Mac\'s page: one Tailscale user, this host, and for the screen this or
   const s = await socket(w.port, { ...VIA, origin: URL_MAC });
   assert.equal(s.first, 'RFB 003.889\n');
   const echo = new Promise((r) => s.ws.once('message', (d) => r(String(d))));
-  s.ws.send('tap');
-  assert.equal(await echo, 'tap');
+  s.ws.send('RFB 003.003\n');
+  assert.equal(await echo, 'RFB 003.003\n');
+  // The login form as the phone sends it: taken, and answered with nothing.
+  assert.deepEqual(await ask(w.port, '/login', { method: 'POST' }), { status: 204, body: '' });
   assert.equal((await ask(w.port, '/close', { method: 'POST' })).status, 403);
   assert.equal((await ask(w.port, '/close', { method: 'POST', headers: { ...VIA, origin: URL_MAC } })).status, 200);
   assert.equal(closed, 1);

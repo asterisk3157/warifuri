@@ -9,12 +9,13 @@
 </head>
 <body>
 <main id="screen"><div id="picture"></div><i id="spot"></i></main>
-<form id="login" hidden>
+<form id="login" method="post" action="/login" target="sent" hidden>
   <h1>Mac にログイン</h1>
-  <label>ユーザー名<input id="user" name="username" autocomplete="username" autocapitalize="off" autocorrect="off" spellcheck="false" required></label>
-  <label>パスワード<input id="password" name="password" type="password" autocomplete="current-password" required></label>
+  <label>ユーザー名<input id="user" autocomplete="username" autocapitalize="off" autocorrect="off" spellcheck="false" required></label>
+  <label>パスワード<input id="password" type="password" autocomplete="current-password" required></label>
   <button class="main">操作を始める</button>
 </form>
+<iframe name="sent" title="" hidden></iframe>
 <div id="note"><p id="say" role="status">接続しています</p><button id="again" class="main" hidden>もう一度つなぐ</button></div>
 <div id="extra" hidden>
   <button data-key="esc">esc</button>
