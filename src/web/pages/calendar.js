@@ -375,4 +375,7 @@ function skeleton(ctx) {
       h('aside', { class: 'wf-aside' }, h('section', { class: 'wf-today-card wf-surface', 'aria-busy': 'true' }, h('div', { class: 'wf-today-head' }, skel('120px', '18px')), block(), block(), block()))));
 }
 
-export default { load, render, skeleton };
+// Left for another screen (app.js): the details are not open on the way back.
+const leave = () => { view.sel = null; };
+
+export default { load, render, skeleton, leave };

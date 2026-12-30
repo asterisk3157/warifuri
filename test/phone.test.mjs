@@ -21,3 +21,31 @@ test('phone.css and ui.js use the same condition', () => {
 test('fields are 16px on a phone', () => {
   assert.match(read('phone.css'), /input, textarea, select \{ font-size: 16px !important; \}/);
 });
+
+test('on a phone the dots behind and the glass of the menu are off, as they are slow to draw', () => {
+  const css = read('phone.css');
+  assert.match(css, /\.wf-dots \{ display: none; \}/);
+  assert.match(css, /#wf-nav \{[^}]*backdrop-filter: none;/);
+  assert.ok(!css.includes('blur('));
+});
+
+test('what scrolls on a phone ends above the tabs that float over it', () => {
+  const css = read('phone.css');
+  for (const cls of ['wf-page-scroll', 'wf-tk-main', 'wf-agenda', 'wf-grid-scroll', 'wf-set-main', 'wf-kn-main']) {
+    assert.match(css, new RegExp(`\\.${cls} \\{[^}]*padding[^;}]*var\\(--under\\)`), cls);
+  }
+});
+
+test('the screens that change places without a load name no fixed path of their own', () => {
+  const swift = JSON.parse(/const SWIFT = (\[[^\]]*\])/.exec(read('app.js'))[1].replaceAll("'", '"'));
+  assert.deepEqual(swift, ['calendar', 'tasks', 'server', 'desk', 'settings']);
+  // Read once as the script loads, the path would stay that of the first screen.
+  for (const name of swift) assert.doesNotMatch(read(`pages/${name}.js`), /^const \w+ = location\./m, name);
+});
+
+test('a tab without its name in sight keeps it for a screen reader, and its mark keeps still when asked to', () => {
+  const css = read('phone.css');
+  // Clipped, not display: none, which would take the name from a screen reader too.
+  assert.match(css, /\.wf-tabs > \.wf-nav-item:not\(\[aria-current\]\) > span:not\(\[class\]\) \{ position: absolute;[^}]*clip-path: inset\(50%\)/);
+  assert.match(read('app.js'), /function slideMark[\s\S]*?prefers-reduced-motion: reduce[\s\S]*?return;[\s\S]*?\.animate\(/);
+});

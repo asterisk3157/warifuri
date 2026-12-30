@@ -640,4 +640,10 @@ function skeleton(ctx) {
 // While the panel is open, the 30-second reading does not draw the page again.
 const busy = () => Boolean(view.sel);
 
-export default { load, render, skeleton, busy };
+// Left for another screen (app.js): the panel is not open on the way back.
+function leave() {
+  view.sel = null;
+  view.closing = false;
+}
+
+export default { load, render, skeleton, busy, leave };

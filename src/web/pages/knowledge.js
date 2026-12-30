@@ -482,7 +482,6 @@ function render(data, ctx) {
   const key = view.sel === 'profile' ? `${view.profile}-${view.part}` : view.sel;
   const right = view.sel === 'people' ? peoplePane(rules, ctx) : SETTINGS.includes(view.sel) ? [settingsCard(ctx, rules, view.sel)] : profilePane(one, file, list, ctx);
   const main = h('section', { class: 'wf-tasklist wf-kn-main', 'aria-label': 'ナレッジ', data: { scroll: `know-${key}` } },
-    h('button', { type: 'button', class: 'wf-phone wf-backlink', data: { key: 'kn-back' }, onclick: () => { view.top = true; view.person = null; ctx.rerender(); } }, icon('back', 18), h('span', { text: 'ナレッジ' })),
     ...right);
   current = rules.people.people;
   drawPanel(ctx, rules);
@@ -501,4 +500,7 @@ function skeleton(ctx) {
 // While a write is going, the screen is not read again under it.
 const busy = () => settingsBusy() || Boolean(editing) || Boolean(talk.busy);
 
-export default { load, render, skeleton, busy };
+// The round button of a phone: from the one opened to the list (from the list, to 設定).
+const back = (ctx) => (view.top ? null : { label: 'ナレッジの一覧に戻る', onclick: () => { view.top = true; view.person = null; ctx.rerender(); } });
+
+export default { load, render, skeleton, busy, back };

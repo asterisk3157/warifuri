@@ -259,6 +259,7 @@ a.wf-nav-item:hover { background-color: rgba(58,130,190,.08); color: var(--ink);
 
 #wf-main { flex: 1 1 auto; min-width: 0; height: 100%; box-sizing: border-box; display: flex; flex-direction: column; }
 .wf-head { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.wf-head-name { display: contents; }
 .wf-updated { font-size: 13px; color: var(--sub); font-variant-numeric: tabular-nums; }
 .wf-banner { display: flex; align-items: center; gap: 8px; font-size: 15px; background: var(--surface); border: 1px solid var(--hair); border-radius: 10px; padding: 8px 14px; color: var(--ink); }
 .wf-banner .wf-led-dot { background: var(--red); }

@@ -57,7 +57,7 @@ function back() {
   let to = '/calendar';
   try {
     const v = sessionStorage.getItem('wf.back');
-    if (v && /^\/(calendar|tasks|server)$/.test(v)) to = v;
+    if (v && /^\/(calendar|tasks|server|secretary|desk)$/.test(v)) to = v;
   } catch {
     // Storage may be off.
   }
@@ -403,9 +403,9 @@ function render(data, ctx) {
   else content = appsSection(st, ctx);
   const top = atTop() && !view.editing;
   return h('div', { class: ['wf-set-main', top && 'wf-set-top'], data: { scroll: top ? 'set-top' : `set-${view.sec}` } },
-    // Only on a phone (phone.css): the list, or the way back to it.
-    top ? h('nav', { class: 'wf-phone wf-set-list', 'aria-label': '設定' }, h('h1', { text: '設定' }), ctx.banner(), h('div', { class: 'wf-surface' }, ...sectionButtons(data.profile?.color || '#8cc4ea')))
-      : h('button', { type: 'button', class: 'wf-phone wf-backlink', data: { key: 'set-back' }, onclick: () => { view.editing = false; location.hash = ''; } }, icon('back', 18), h('span', { text: '設定' })),
+    // Only on a phone (phone.css): the screens without a tab, and the list of settings.
+    top ? h('nav', { class: 'wf-phone wf-set-list', 'aria-label': '設定' }, ctx.head('設定'), ctx.banner(),
+      h('div', { class: 'wf-surface' }, ...ctx.menu()), h('div', { class: 'wf-surface' }, ...sectionButtons(data.profile?.color || '#8cc4ea'))) : null,
     h('div', { class: 'wf-set-col' }, ctx.head(SECTIONS[view.sec]), ctx.banner(), content));
 }
 
@@ -418,4 +418,9 @@ function skeleton(ctx) {
 // While the profile is being edited, the 30-second reading does not redraw the form.
 const busy = () => view.editing;
 
-export default { load, render, skeleton, nav, busy };
+// The round button of a phone: from a setting to the list, from the list to the screen before.
+const toList = () => (atTop() ? { label: '戻る', href: back() } : { label: '設定に戻る', onclick: () => { view.editing = false; location.hash = ''; } });
+const enter = () => { view.sec = sectionOf(); };
+const leave = () => { view.editing = false; };
+
+export default { load, render, skeleton, nav, busy, back: toList, enter, leave };

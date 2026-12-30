@@ -14,13 +14,14 @@ import camera from './pages/camera.js';
 import desk from './pages/desk.js';
 
 const PAGES = { calendar, tasks, checks, server, secretary, knowledge, camera, desk, settings };
-const NAME = location.pathname.split('/')[1] || 'calendar';
+const nameNow = () => location.pathname.split('/')[1] || 'calendar';
+let NAME = nameNow();
 // The mark of a page opened once more (src/server/web.mjs) is not part of its address.
 if (location.search === '?again') history.replaceState(history.state, '', location.pathname + location.hash);
-const page = PAGES[NAME] ?? calendar;
+let page = PAGES[NAME] ?? calendar;
 const TITLES = { calendar: 'カレンダー', tasks: 'タスク', checks: '確認待ち', server: 'サーバー', secretary: '秘書', knowledge: 'ナレッジ', camera: 'カメラ', desk: 'デスク', settings: '設定' };
 const REFRESH_MS = 30_000;
-// How often the screens in use are asked about, so that a tab comes soon after work begins.
+// How often the screens in use are asked about, so that the mark on デスク comes soon.
 const SCREENS_MS = 5_000;
 
 const nav = document.getElementById('wf-nav');
@@ -37,12 +38,15 @@ function firstAbout() {
 }
 const state = { about: firstAbout(), data: null, lastOk: null, offline: false, login: false, first: true };
 
-try {
-  if (NAME !== 'settings') sessionStorage.setItem('wf.back', `/${NAME}`);
-} catch {
-  // Storage may be off; 戻る then goes to the calendar.
+function named() {
+  try {
+    if (NAME !== 'settings') sessionStorage.setItem('wf.back', `/${NAME}`);
+  } catch {
+    // Storage may be off; 戻る then goes to the calendar.
+  }
+  document.title = `warifuri · ${TITLES[NAME] ?? 'カレンダー'}`;
 }
-document.title = `warifuri · ${TITLES[NAME] ?? 'カレンダー'}`;
+named();
 
 class HttpError extends Error {
   constructor(status, body) {
@@ -68,7 +72,7 @@ export async function api(path, { method = 'GET', body } = {}) {
 // The header of a screen: its title, when it was read, and the banner when the server is away.
 function head(title, ...right) {
   const updated = h('span', { class: 'wf-updated', text: state.lastOk ? `${hhmm2(state.lastOk)} に更新` : '' });
-  return h('header', { class: 'wf-head' }, h('h1', { text: title }), updated, ...right);
+  return h('header', { class: 'wf-head' }, h('span', { class: 'wf-head-name' }, h('h1', { text: title }), updated), ...right);
 }
 
 function banner() {
@@ -90,14 +94,8 @@ function card(onclick = (e) => openAbout({ type: 'server' }, e.currentTarget)) {
     h('span', { class: 'wf-card-row wf-card-label' }, h('span', { class: 'wf-led-dot', 'aria-hidden': 'true' }), label));
 }
 
-// The pages with a tab of their own at the foot of a phone; the rest are under その他 there.
-// サーバー takes the place of 秘書 while an AI outside is the secretary. デスク has one
-// only while a screen there is in use, and is under その他 the rest of the time.
-const isTab = (key) => ['calendar', 'tasks', 'checks', away() ? 'server' : 'secretary'].includes(key)
-  || (key === 'desk' && screens().some((s) => s.working || s.needs_you || s.recent));
-
 function navItem(key, label, iconName, badge = 0, badgeWhat = '新しい知らせ') {
-  return h('a', { class: ['wf-nav-item', isTab(key) && 'wf-tab'], href: `/${key}`, aria: { current: NAME === key ? 'page' : undefined } }, icon(iconName), h('span', { text: label }),
+  return h('a', { class: 'wf-nav-item', href: `/${key}`, aria: { current: NAME === key ? 'page' : undefined } }, icon(iconName), h('span', { text: label }),
     badge ? h('span', { class: 'wf-nav-badge', 'aria-label': `${badgeWhat} ${badge}件`, text: badge > 99 ? '99+' : String(badge) }) : null);
 }
 
@@ -128,37 +126,81 @@ function deskItem() {
   return item;
 }
 
-// The last tab of a phone (phone.css shows it only there): the screens without a tab.
-const moreItem = () => h('button', {
-  type: 'button', class: 'wf-nav-item wf-tab wf-phone', data: { key: 'nav-more' }, aria: { current: isTab(NAME) ? undefined : 'page', haspopup: 'dialog' },
-  onclick: (e) => openMore(e.currentTarget),
-}, icon('more'), h('span', { text: 'その他' }));
+// On a phone the menu floats over the screen (phone.css): the tabs in one bar at the foot, デスク
+// in a round button beside it, and at the top left the way to 設定, or back from what is under it.
+const TABS = ['calendar', 'tasks', 'server', 'secretary', 'desk'];
 
-function renderNav() {
-  if (page.nav) {
-    nav.className = 'wf-nav-settings';
-    // The tabs of a phone are here too; the list of the page is hidden there (phone.css).
-    const tabs = [calendarItem(), tasksItem(), checksItem(), serverItem(), secretaryItem(), deskItem()].filter((t) => t?.classList.contains('wf-tab'));
-    for (const t of tabs) t.classList.add('wf-phone');
-    nav.replaceChildren(...page.nav(ctx()), card(), ...tabs, moreItem());
-    return;
-  }
-  nav.className = '';
-  // An item that is not shown is null: left out, so that it is not written as text.
-  nav.replaceChildren(...[
-    h('div', { class: 'wf-nav-gap' }), calendarItem(), tasksItem(), checksItem(), serverItem(), secretaryItem(),
-    navItem('knowledge', 'ナレッジ', 'knowledge'), cameraItem(), deskItem(), settingsItem(), card(), moreItem(),
-  ].filter(Boolean));
+function topButton() {
+  const b = page.back?.(ctx()) ?? (TABS.includes(NAME) && !(NAME === 'secretary' && away()) ? null : { label: '設定に戻る', href: '/settings' });
+  if (b?.href) return h('a', { class: 'wf-round wf-round-top', href: b.href, 'aria-label': b.label }, icon('back', 22));
+  if (b) return h('button', { type: 'button', class: 'wf-round wf-round-top', data: { key: 'nav-back' }, 'aria-label': b.label, onclick: b.onclick }, icon('back', 22));
+  // What waits to be decided is under 設定 on a phone: its number shows here.
+  const waits = (away() ? state.about?.gates_open : state.about?.checks_open) ?? 0;
+  return h('a', { class: 'wf-round wf-round-top', href: '/settings', 'aria-label': waits ? `設定、確認待ち ${waits}件` : '設定' }, icon('gear', 22),
+    waits ? h('span', { class: 'wf-nav-badge', 'aria-hidden': 'true', text: waits > 99 ? '99+' : String(waits) }) : null);
 }
 
-// What a screen gets to draw with.
+function deskButton() {
+  if (!screens().length && NAME !== 'desk') return null;
+  const item = deskItem();
+  item.className = 'wf-round wf-round-desk';
+  return item;
+}
+
+// The tab shown has its name beside its icon, on a mark that slides there; the others are icons
+// (their names are for screen readers). With none of them shown, the bar keeps its width.
+function tabBar() {
+  const tabs = [calendarItem(), tasksItem(), secretaryItem(), serverItem()].filter(Boolean);
+  const at = tabs.findIndex((t) => t.getAttribute('aria-current'));
+  const bar = h('div', { class: ['wf-tabs', at < 0 && 'wf-tabs-none'], data: { at } }, h('i', { class: 'wf-tabs-mark', 'aria-hidden': 'true' }), ...tabs);
+  bar.style.setProperty('--n', tabs.length);
+  bar.style.setProperty('--at', Math.max(at, 0));
+  return bar;
+}
+
+// The mark goes from the tab left to the one pressed: only a transform, which costs little to draw.
+function slideMark(from) {
+  const bar = nav.querySelector('.wf-tabs');
+  const to = Number(bar.dataset.at);
+  if (from === undefined || from < 0 || to < 0 || from === to || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  bar.firstChild.animate([{ transform: `translateX(${(from - to) * 48}px)` }, { transform: 'none' }], { duration: 180, easing: 'cubic-bezier(.2,.8,.2,1)' });
+}
+
+const phoneNav = () => [topButton(), tabBar(), deskButton()];
+
+// What is under 設定 on a phone, besides the settings: the screens without a tab.
+const menu = () => [checksItem(), navItem('knowledge', 'ナレッジ', 'knowledge'), cameraItem(),
+  h('button', { type: 'button', class: 'wf-nav-item', data: { key: 'nav-about' }, onclick: (e) => openAbout({ type: 'server' }, e.currentTarget) }, icon('server'), h('span', { text: 'このサーバーについて' }))].filter(Boolean);
+
+function wideNav() {
+  if (page.nav) return [...page.nav(ctx()), card()];
+  return [h('div', { class: 'wf-nav-gap' }), calendarItem(), tasksItem(), checksItem(), serverItem(), secretaryItem(),
+    navItem('knowledge', 'ナレッジ', 'knowledge'), cameraItem(), deskItem(), settingsItem(), card()];
+}
+
+function renderNav() {
+  const small = phone();
+  // An item that is not shown is null: left out, so that it is not written as text.
+  const items = (small ? phoneNav() : wideNav()).filter(Boolean);
+  nav.className = small ? 'wf-nav-phone' : page.nav ? 'wf-nav-settings' : '';
+  // Drawn again only when something on it changed: a finger may be on it.
+  if (small && items.length === nav.children.length && items.every((el, i) => el.isEqualNode(nav.children[i]))) return;
+  const from = nav.querySelector('.wf-tabs')?.dataset.at;
+  nav.replaceChildren(...items);
+  if (small) slideMark(from === undefined ? undefined : Number(from));
+}
+
+// What a screen gets to draw with. A screen left behind (go) can no longer draw or read.
+let visit = 0;
 function ctx() {
-  return { about: state.about, offline: state.offline, first: state.first, now: new Date(), head, banner, api, rerender: draw, refresh, openAbout };
+  const mine = visit;
+  const here = (fn) => () => (mine === visit ? fn() : undefined);
+  return { about: state.about, offline: state.offline, first: state.first, now: new Date(), head, banner, menu, api, rerender: here(draw), refresh: here(refresh), openAbout };
 }
 
 // Draws the screen again, keeping where each scroll box was and which control had focus.
-function draw() {
-  const scrolls = [...main.querySelectorAll('[data-scroll]')].map((el) => [el.dataset.scroll, el.scrollTop, el.scrollLeft]);
+const scrollsNow = () => [...main.querySelectorAll('[data-scroll]')].map((el) => [el.dataset.scroll, el.scrollTop, el.scrollLeft]);
+function draw(scrolls = scrollsNow()) {
   const focused = document.activeElement?.dataset?.key;
   const c = ctx();
   main.replaceChildren(state.data ? page.render(state.data, c) : page.skeleton(c));
@@ -177,10 +219,14 @@ function draw() {
 let timer;
 async function refresh() {
   clearTimeout(timer);
+  const mine = visit;
   try {
     const [about, data] = await Promise.all([api('/about'), page.load(api)]);
+    built ??= about.build;
+    if (mine !== visit) return;
     Object.assign(state, { about, data, lastOk: new Date(), offline: false, login: false });
   } catch (err) {
+    if (mine !== visit) return;
     if (err instanceof HttpError && err.status === 401) state.login = true;
     else if (err instanceof HttpError && state.lastOk) {
       // The server answered but refused this read: keep the last screen.
@@ -191,6 +237,54 @@ async function refresh() {
   clearTimeout(timer); // Two readings may have run at once.
   timer = setTimeout(refresh, page.refreshMs?.() ?? REFRESH_MS);
 }
+
+// On a phone, these screens take each other's place without the page being loaded again: a load
+// asks for every script once more, which takes most of a second on a mobile line. What was read
+// last is drawn at once, then read again. The rest have streams or frames of their own that end
+// with their page.
+const SWIFT = ['calendar', 'tasks', 'server', 'desk', 'settings'];
+const kept = new Map();
+let built = state.about?.build;
+// A lost login, a lost server and new screens on the server all need a real load.
+const swift = (name) => SWIFT.includes(name) && SWIFT.includes(NAME) && !state.login && !state.offline && state.about?.build === built;
+
+// Draws the screen of the address in place of the one shown.
+function go() {
+  if (state.data) kept.set(NAME, { data: state.data, lastOk: state.lastOk, scrolls: scrollsNow() });
+  page.leave?.();
+  if (layer.childElementCount) closeLayer();
+  visit += 1;
+  NAME = nameNow();
+  page = PAGES[NAME];
+  named();
+  page.enter?.();
+  const had = kept.get(NAME);
+  Object.assign(state, { data: had?.data ?? null, lastOk: had?.lastOk ?? null, first: !had });
+  shownPath = location.pathname;
+  draw(had?.scrolls ?? []);
+  refresh();
+}
+
+let shownPath = location.pathname;
+document.addEventListener('click', (e) => {
+  const a = e.target.closest?.('a[href^="/"]');
+  if (!a || !phone() || e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || a.target) return;
+  const to = new URL(a.href);
+  if (!swift(to.pathname.split('/')[1])) return;
+  e.preventDefault();
+  if (to.pathname === location.pathname) {
+    // Its own tab again: back to the top, as in an app.
+    for (const el of main.querySelectorAll('[data-scroll]')) el.scrollTop = 0;
+    return;
+  }
+  history.pushState(null, '', to.pathname + to.hash);
+  go();
+});
+window.addEventListener('popstate', () => {
+  if (location.pathname === shownPath) return; // Only the part after # (設定).
+  if (swift(nameNow())) go();
+  else location.reload();
+});
 
 // Between two readings of the page, only the screens in use are asked about, and the menu is
 // drawn again when they changed. Not while the page is out of sight, nor where the page itself
@@ -243,20 +337,6 @@ function openAbout(what, opener) {
   }
   const dialog = h('div', { class: 'wf-dialog', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'wf-dialog-title', onclick: (e) => e.stopPropagation() }, ...body);
   openLayer(dialog, closeBtn, close);
-}
-
-// その他 on a phone: the screens without a tab, in a sheet from the bottom.
-function openMore(opener) {
-  const close = () => closeLayer(opener);
-  const closeBtn = h('button', { type: 'button', class: 'wf-close', 'aria-label': '閉じる', onclick: close, text: '×' });
-  const about = card(() => {
-    close();
-    openAbout({ type: 'server' }, opener);
-  });
-  openLayer(h('div', { class: 'wf-dialog wf-more', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'wf-more-title', onclick: (e) => e.stopPropagation() },
-    h('div', { class: 'wf-more-head' }, h('h2', { id: 'wf-more-title', text: 'その他' }), closeBtn),
-    ...[serverItem(), navItem('knowledge', 'ナレッジ', 'knowledge'), cameraItem(), deskItem(), settingsItem()].filter((i) => i && !i.classList.contains('wf-tab')),
-    about), closeBtn, close);
 }
 
 let layerKeys = null;
