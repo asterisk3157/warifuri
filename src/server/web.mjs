@@ -311,6 +311,14 @@ function notice(res, status, title, text, link) {
 }
 
 export const REPOSITORY_URL = 'https://github.com/asterisk3157/warifuri';
+// A mark of the files of the screens, another one after an update.
+function buildOf(dir) {
+  const hash = createHash('sha256');
+  const files = fs.readdirSync(dir, { recursive: true, withFileTypes: true }).filter((f) => f.isFile());
+  for (const f of files.map((x) => path.join(x.parentPath, x.name)).sort()) hash.update(f).update(fs.readFileSync(f));
+  return hash.digest('hex').slice(0, 12);
+}
+
 export const PUBLIC_PAGES = ['/about', '/privacy'];
 // Where the work machine's window (デスク) is passed on.
 export const DESK_PREFIX = '/web/desk';
@@ -626,7 +634,10 @@ export function createWeb({
     }
   });
 
+  const build = buildOf(assetsDir);
   const aboutOf = async (req) => ({
+    // Which screens these are: a page open since before an update loads itself again (app.js).
+    build,
     now: nowIso(), mode, place: publicUrl ? 'server' : 'local', label: serverLabel, url: origin(req), mcp_url: mcpUrl(req), machine: machineInfo(),
     // For the badge on 秘書: what the secretary said or asked that the person has not seen.
     secretary_unread: ledger.secretaryUnread(),

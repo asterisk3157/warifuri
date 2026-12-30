@@ -89,6 +89,9 @@ function drawing(map, states, ctx) {
       s('svg', { width: 28, height: 8, viewBox: '0 0 28 8', 'aria-hidden': 'true' }, s('path', { d: 'M1 4H27', class: `wf-net-line wf-net-${k}` })), LINKS[k]))) : null);
 }
 
+// Left for another screen (app.js): no block is picked on the way back.
+export const closeNetwork = () => { view.sel = null; };
+
 // The details of the block picked: beside it, where it does not hide it, or in a sheet on a phone.
 function card(map, states, ctx, out, canvas) {
   const n = map.nodes.find((x) => x.id === view.sel);

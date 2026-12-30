@@ -126,6 +126,8 @@ test('open mode still refuses a forwarded request or a foreign Host (DNS rebindi
 test('endpoint shapes', async (t) => {
   const { base, ids } = await start(t);
   const about = await (await get(base, '/web/api/about')).json();
+  // A page open since before an update sees another mark, and loads itself again.
+  assert.match(about.build, /^[0-9a-f]{12}$/);
   assert.equal(about.mode, 'open');
   assert.equal(about.label, 'ローカルホスト');
   assert.match(about.mcp_url, /^http:\/\/127\.0\.0\.1:\d+\/mcp$/);

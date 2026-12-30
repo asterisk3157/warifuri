@@ -19,8 +19,8 @@
 
 import { h, skel, hhmm2 } from '../ui.js';
 
-const ONLY = location.pathname.split('/')[2] ?? null;
-const TITLE = { mac: 'Mac', linux: 'Linux' }[ONLY] ?? 'デスク';
+const only = () => location.pathname.split('/')[2] ?? null;
+const title = () => ({ mac: 'Mac', linux: 'Linux' }[only()] ?? 'デスク');
 
 const SRC = '/web/desk/?autoconnect=1&path=web/desk/websockify&resize=scale&idle_disconnect=1440' +
   '&clipboard_up=false&clipboard_down=false&clipboard_seamless=false';
@@ -59,7 +59,7 @@ const inUse = (s) => s.working || s.needs_you || s.recent;
 // The screens on this page: the one of the path, or all, those in use first.
 function shownScreens(d) {
   const known = (id) => d.screens.find((s) => s.id === id) ?? { id, name: { mac: 'Mac', linux: 'Linux' }[id] };
-  if (ONLY) return [known(ONLY)];
+  if (only()) return [known(only())];
   return [...d.screens].sort((a, b) => (b.needs_you ? 2 : inUse(b) ? 1 : 0) - (a.needs_you ? 2 : inUse(a) ? 1 : 0));
 }
 
@@ -135,7 +135,7 @@ function fillMac(el, s, mac, ctx) {
   el.replaceChildren(...[
     askStrip(s, ctx),
     h('div', { class: 'wf-desk-info' },
-      h('div', { class: 'wf-desk-status' }, ONLY ? null : h('h2', { text: s.name }), ...saidLines(s, new Date())),
+      h('div', { class: 'wf-desk-status' }, only() ? null : h('h2', { text: s.name }), ...saidLines(s, new Date())),
       h('div', { class: 'wf-desk-act' }, ...acts, h('p', { class: 'wf-desk-hint', role: macError ? 'alert' : undefined, text: hint }))),
   ].filter(Boolean));
 }
@@ -197,7 +197,7 @@ function fillInfo(info, d, ctx, s) {
   }) : null;
   // What the desk itself knows (an errand, who holds it), or else what an agent said.
   const lines = d.holder === 'none' && !d.task && inUse(s) ? saidLines(s, new Date()) : statusLines(d, new Date());
-  info.replaceChildren(...[askStrip(s, ctx)].filter(Boolean), h('div', { class: 'wf-desk-status' }, ONLY ? null : h('h2', { text: s.name }), ...lines), h('div', { class: 'wf-desk-act' }, button, size, hint));
+  info.replaceChildren(...[askStrip(s, ctx)].filter(Boolean), h('div', { class: 'wf-desk-status' }, only() ? null : h('h2', { text: s.name }), ...lines), h('div', { class: 'wf-desk-act' }, button, size, hint));
 }
 
 let latest = null;
@@ -208,7 +208,7 @@ function linuxCard(d, s, ctx) {
   const info = h('div', { class: 'wf-desk-info' });
   if (!d) {
     // An agent works there, but its window is not set: only what it said.
-    info.append(...[askStrip(s, ctx), h('div', { class: 'wf-desk-status' }, ONLY ? null : h('h2', { text: s.name }), ...saidLines(s, new Date()))].filter(Boolean));
+    info.append(...[askStrip(s, ctx), h('div', { class: 'wf-desk-status' }, only() ? null : h('h2', { text: s.name }), ...saidLines(s, new Date()))].filter(Boolean));
     return { el: h('section', { class: 'wf-surface wf-desk wf-desk-card' }, info), info: null };
   }
   const box = h('div', { class: 'wf-desk-view' });
@@ -231,13 +231,13 @@ function render(d, ctx) {
     return { id: s.id, el, info: el };
   });
   shown = { sig: sig(d), parts, ctx };
-  return h('div', { class: 'wf-page-scroll', data: { scroll: 'desk' } }, ctx.head(TITLE), ctx.banner(), ...parts.map((p) => p.el));
+  return h('div', { class: 'wf-page-scroll', data: { scroll: 'desk' } }, ctx.head(title()), ctx.banner(), ...parts.map((p) => p.el));
 }
 
 function skeleton(ctx) {
-  return h('div', { class: 'wf-page-scroll' }, ctx.head(TITLE), ctx.banner(),
+  return h('div', { class: 'wf-page-scroll' }, ctx.head(title()), ctx.banner(),
     h('section', { class: 'wf-surface wf-desk', 'aria-busy': 'true' },
-      ONLY === 'mac' ? null : h('div', { class: 'wf-desk-view' }, skel('100%', '100%', { borderRadius: '0' })),
+      only() === 'mac' ? null : h('div', { class: 'wf-desk-view' }, skel('100%', '100%', { borderRadius: '0' })),
       h('div', { class: 'wf-desk-info' }, skel('180px', '18px'))));
 }
 
@@ -254,4 +254,11 @@ function busy() {
   return true;
 }
 
-export default { load, render, skeleton, busy, refreshMs: () => (latest?.mac.state === 'asked' ? 1000 : EVERY_MS) };
+// Left for another screen (app.js): what was pressed there is over.
+function leave() {
+  large = false;
+  going = false;
+  pressError = '';
+}
+
+export default { load, render, skeleton, busy, leave, refreshMs: () => (latest?.mac.state === 'asked' ? 1000 : EVERY_MS) };
