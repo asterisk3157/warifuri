@@ -315,3 +315,25 @@ test('over MCP: the AI outside hands the desk an errand, and comes back for one 
   assert.ok((await (await client('laptop')).call('desk', { task: 'x' })).error, 'the secretary\'s only');
   assert.equal(asked.length, 1);
 });
+
+test('the page says from the start who the secretary is, so that the menu does not change under the finger', async (t) => {
+  const { base } = await served(t);
+  const page = await (await fetch(`${base}/tasks`)).text();
+  const first = JSON.parse(page.match(/<script type="application\/json" id="wf-about">(.*?)<\/script>/s)[1]);
+  const read = await (await fetch(`${base}/web/api/about`)).json();
+  assert.equal(first.secretary_outside, 'ai');
+  assert.deepEqual({ ...first, now: null }, { ...read, now: null });
+  // Behind the login only: not for a visitor from elsewhere, nor in the public file.
+  const outside = await fetch(`${base}/tasks`, { headers: { 'X-Forwarded-For': '203.0.113.9' } });
+  assert.equal(outside.status, 401);
+  assert.doesNotMatch(await outside.text(), /wf-about/);
+  assert.doesNotMatch(await (await fetch(`${base}/web/app.html`)).text(), /wf-about/);
+});
+
+test('what the page carries cannot end its script element', async (t) => {
+  const { outside } = setUp();
+  const { base } = await served(t, { outside: { ...outside, device: '</script><b>x' } });
+  const page = await (await fetch(`${base}/tasks`)).text();
+  assert.doesNotMatch(page, /<b>x/);
+  assert.equal(JSON.parse(page.match(/id="wf-about">(.*?)<\/script>/s)[1]).secretary_outside, '</script><b>x');
+});
