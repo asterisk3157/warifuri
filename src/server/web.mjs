@@ -575,7 +575,22 @@ export function createWeb({
   const serverLabel = publicUrl ? 'サーバー' : 'ローカルホスト';
   const mcpUrl = (req) => `${origin(req)}/mcp`;
 
-  api.get('/about', (req, res) => {
+  // The machines whose screen can be opened here, and whether each is in use: a phone gives one
+  // a tab only then. One so far (デスク); the pages take any number. id is also the page's path.
+  const screens = async () => {
+    if (!deskWindow) return [];
+    return [{ id: 'desk', name: 'デスク', ...desk.use(await desk.read()) }];
+  };
+  // Read every few seconds by an open page, so it is only this.
+  api.get('/screens', async (req, res, next) => {
+    try {
+      return res.json({ screens: await screens() });
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  api.get('/about', async (req, res) => {
     res.json({
       now: nowIso(), mode, place: publicUrl ? 'server' : 'local', label: serverLabel, url: origin(req), mcp_url: mcpUrl(req), machine: machineInfo(),
       // For the badge on 秘書: what the secretary said or asked that the person has not seen.
@@ -590,6 +605,8 @@ export function createWeb({
       cameras: cameras.length > 0,
       // Whether デスク is in the menu (its window is set).
       desk: deskWindow,
+      // A state that cannot be read hides no page: the machine is then listed as not in use.
+      screens: await screens().catch(() => [{ id: 'desk', name: 'デスク', working: false, recent: false }]),
     });
   });
 

@@ -14,7 +14,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { openLedger } from '../src/ledger/ledger.mjs';
 import { createServer } from '../src/server/mcp.mjs';
 import { createDesk } from '../src/desk/desk.mjs';
-import { readDesk, takeControl } from '../src/desk/state.mjs';
+import { readDesk, takeControl, beginTask, endTask, returnControl, deskUse, RECENT_MS } from '../src/desk/state.mjs';
 import { runTask, ALLOWED_TOOLS } from '../src/desk/worker.mjs';
 
 const W = { actor: 'human', device: 'test' };
@@ -238,6 +238,9 @@ test('the Web screens: デスク, its state, the controls, and the window passed
   assert.equal((await (await fetch(`${base}/web/api/about`, { headers: { cookie } })).json()).desk, true);
   const state = await (await fetch(`${base}/web/api/desk`, { headers: { cookie } })).json();
   assert.deepEqual([state.available, state.holder, state.task], [true, 'none', null]);
+  const screens = async (at = '/screens') => (await (await fetch(`${base}/web/api${at}`, { headers: { cookie } })).json()).screens;
+  assert.equal((await fetch(`${base}/web/api/screens`)).status, 401);
+  assert.deepEqual(await screens(), [{ id: 'desk', name: 'デスク', working: false, recent: false }]);
 
   const page = await fetch(`${base}/web/desk/vnc.html`, { headers: { cookie } });
   assert.equal(page.status, 200);
@@ -257,7 +260,10 @@ test('the Web screens: デスク, its state, the controls, and the window passed
   assert.equal((await (await control('take')).json()).holder, 'owner');
   await fetch(`${base}/web/desk/vnc.html`, { headers: { cookie } });
   assert.equal(win.seen.at(-1).user, 'owner');
+  assert.equal((await screens())[0].working, true, 'in use while the person holds it');
+  assert.equal((await screens('/about'))[0].working, true);
   assert.equal((await (await control('return')).json()).holder, 'none');
+  assert.equal((await screens())[0].working, false);
 });
 
 test('without the window, デスク is not a page and its API is not there', async (t) => {
@@ -277,4 +283,25 @@ test('without the window, デスク is not a page and its API is not there', asy
   assert.equal((await fetch(`${base}/desk`, { headers: { cookie } })).status, 404);
   assert.equal((await fetch(`${base}/web/api/desk`, { headers: { cookie } })).status, 404);
   assert.equal((await (await fetch(`${base}/web/api/about`, { headers: { cookie } })).json()).desk, false);
+  assert.deepEqual(await (await fetch(`${base}/web/api/screens`, { headers: { cookie } })).json(), { screens: [] });
+});
+
+test('deskUse: working during an errand or in the person\'s hands, recent for a while after, neither once the worker is gone', async () => {
+  let clock = Date.parse('2026-10-12T10:00:00Z');
+  let there = true;
+  const io = { stateDir: path.join(scratch(), 'desk'), now: () => clock, alive: () => there, kill: () => {} };
+  const use = async () => deskUse(await readDesk(io), io);
+  assert.deepEqual(await use(), { working: false, recent: false });
+  await beginTask({ id: 'd_1', text: '徒歩の分を調べる', pid: 4242 }, io);
+  assert.deepEqual(await use(), { working: true, recent: false });
+  there = false;
+  assert.deepEqual(await use(), { working: false, recent: false }, 'the server was stopped in the middle');
+  await endTask({ id: 'd_1', ok: true }, io);
+  assert.deepEqual(await use(), { working: false, recent: true });
+  clock += RECENT_MS;
+  assert.deepEqual(await use(), { working: false, recent: false });
+  await takeControl(io);
+  assert.deepEqual(await use(), { working: true, recent: false });
+  await returnControl(io);
+  assert.deepEqual(await use(), { working: false, recent: false });
 });

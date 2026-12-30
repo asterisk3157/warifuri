@@ -21,6 +21,9 @@
   #wf-nav > .wf-tab > svg { width: 25px; height: 25px; }
   #wf-nav > .wf-tab[aria-current="page"] { color: var(--accent); font-weight: 600; }
   #wf-nav .wf-nav-badge { position: absolute; top: 3px; left: calc(50% + 5px); margin: 0; }
+  #wf-nav .wf-nav-live { position: absolute; top: 6px; left: calc(50% + 11px); margin: 0; }
+  /* Six tabs: the longest name still fits a narrow phone. */
+  #wf-nav:has(> .wf-tab:nth-last-child(1 of .wf-tab):nth-child(n + 6 of .wf-tab)) > .wf-tab { font-size: 11px; }
   .wf-kb #wf-nav { display: none; }
 
   /* The head of a screen, and what holds it. */
@@ -263,6 +266,5 @@
   .wf-kb #wf-main { padding-left: var(--left); padding-bottom: 0; }
   .wf-head { min-height: 40px; }
   .wf-cal-day { flex-direction: row; }
-  .wf-cal-day .wf-strip { flex: 0 0 300px; align-self: flex-start; }
   .wf-kn-fab { bottom: calc(var(--foot) + 16px); }
 }

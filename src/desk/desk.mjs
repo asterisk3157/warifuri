@@ -8,12 +8,13 @@
 //     relay:  what passes the window on (relay.mjs), or null without the window,
 //     run({ task, minutes, by, signal }): one errand, as worker.mjs's runTask,
 //     read(), take(), give(): the state, the person taking the controls and giving them back,
+//     use(state): whether the machine is in use ({ working, recent }, see deskUse),
 //     view(state): what the page is told (no pid, no path),
 //     stop(): stops the errands running in this process (when the server stops) }
 
 import path from 'node:path';
 import { findOnPath } from '../client/connect.mjs';
-import { readDesk, takeControl, returnControl } from './state.mjs';
+import { readDesk, takeControl, returnControl, deskUse } from './state.mjs';
 import { runTask } from './worker.mjs';
 import { createDeskRelay, deskConfig, publicDesk } from './relay.mjs';
 
@@ -63,6 +64,7 @@ export function createDesk({ home, env = process.env, log = () => {}, io = {} })
     read: () => readDesk(stateIo),
     take: () => takeControl(stateIo),
     give: () => returnControl(stateIo),
+    use: (state) => deskUse(state, stateIo),
     view: publicDesk,
   };
 }

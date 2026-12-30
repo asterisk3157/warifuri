@@ -169,6 +169,20 @@ async function change(io, step) {
 
 const running = (hand, task) => task !== null && isPid(task.pid) && hand.alive(task.pid);
 
+// How long after an errand its screen still counts as just used: an errand may take seconds,
+// and the person comes to see what became of it.
+export const RECENT_MS = 3 * 60_000;
+
+// Whether the machine is in use: { working, recent }. `working` while a worker that is there is
+// on an errand, or the person holds the controls; `recent` for a while after an errand. An
+// errand whose process is gone (the server was stopped in the middle) is not work.
+export function deskUse(state, io) {
+  const hand = hands(io);
+  const working = state.holder === 'owner' || running(hand, state.task);
+  const since = state.last === null ? Infinity : hand.now() - Date.parse(state.last.ended_at);
+  return { working, recent: !working && since < RECENT_MS };
+}
+
 // An errand whose worker is gone without having said so has ended, and not well.
 function closed(hand, state, at) {
   if (state.task === null || running(hand, state.task)) return state;
