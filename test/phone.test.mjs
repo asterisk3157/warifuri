@@ -5,6 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { PHONE } from '../src/web/ui.js';
+import { pageCsp } from '../src/server/web.mjs';
 
 const read = (name) => fs.readFileSync(new URL(`../src/web/${name}`, import.meta.url), 'utf8');
 
@@ -12,6 +13,15 @@ test('the page loads phone.css after app.css and reaches the edges of the screen
   const html = read('app.html');
   assert.ok(html.indexOf('/web/app.css') < html.indexOf('/web/phone.css'));
   assert.match(html, /viewport-fit=cover/);
+});
+
+test('opened from the Home Screen, every screen is inside the app and begins below the haze', () => {
+  const manifest = JSON.parse(read('manifest.webmanifest'));
+  assert.equal(manifest.scope, '/', 'a tab outside it opens with the bars of a browser');
+  assert.equal(manifest.display, 'standalone');
+  assert.match(read('app.html'), /<link rel="manifest" href="\/web\/manifest\.webmanifest" crossorigin="use-credentials">/);
+  assert.match(pageCsp(), /manifest-src 'self'/);
+  assert.match(read('phone.css'), /@media \(display-mode: standalone\) and \(orientation: portrait\) \{\s*:root \{ --top: calc\(env\(safe-area-inset-top, 0px\) \+ 20px\); \}/);
 });
 
 test('phone.css and ui.js use the same condition', () => {

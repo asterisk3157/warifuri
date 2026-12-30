@@ -276,7 +276,7 @@ function readCookie(req, name) {
 // The pages' policy. With cameras, the pages may also frame this origin: カメラ shows the
 // relayed live views (camera-relay.mjs), which come from here.
 export function pageCsp(frames = false) {
-  return "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; " +
+  return "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; " +
     `font-src 'self'; ${frames ? "frame-src 'self'; " : ''}base-uri 'none'; form-action 'self'; frame-ancestors 'none'`;
 }
 const PAGE_CSP = pageCsp();

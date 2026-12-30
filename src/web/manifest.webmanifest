@@ -1,0 +1,11 @@
+{
+  "id": "/",
+  "name": "warifuri",
+  "short_name": "warifuri",
+  "lang": "ja",
+  "start_url": "/calendar",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#edf5fc",
+  "theme_color": "#edf5fc"
+}
