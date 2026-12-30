@@ -240,7 +240,7 @@ test('the Web screens: デスク, its state, the controls, and the window passed
   assert.deepEqual([state.available, state.holder, state.task], [true, 'none', null]);
   const screens = async (at = '/screens') => (await (await fetch(`${base}/web/api${at}`, { headers: { cookie } })).json()).screens;
   assert.equal((await fetch(`${base}/web/api/screens`)).status, 401);
-  assert.deepEqual(await screens(), [{ id: 'desk', name: 'デスク', working: false, recent: false }]);
+  assert.deepEqual(await screens(), [{ id: 'linux', name: 'Linux', working: false, ask: false, needs_you: false, recent: false, text: null, by: null, since: null }]);
 
   const page = await fetch(`${base}/web/desk/vnc.html`, { headers: { cookie } });
   assert.equal(page.status, 200);

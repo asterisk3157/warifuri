@@ -234,6 +234,60 @@ WARIFURI_DESK_VIEWER_AUTH=viewer:<パスワード>
 
 秘書に「新宿駅から東京都庁まで徒歩何分か調べて」と頼みます。秘書が `desk` の道具を呼び、デスクのタブで Chrome が Google マップを開くのが見えれば、つながっています。ユーザーが「引き継ぐ」を押すと、作業役は止まり、マウスとキーボードで操作できます。「秘書に返す」で戻します。
 
+## Mac の画面を iPhone で開く
+
+エージェントが Mac の画面で作業していると、Web 画面のデスクに札が出ます。ユーザーの操作が要るときは、札から Mac の画面を開いて、iPhone で押せます。画面と操作は iPhone と Mac のあいだを Tailscale で直接流れ、warifuri のサーバーは通りません。
+
+### 1. Mac の用意
+
+1. macOS を 26.7.2、27.2、15.8.2 のどれか、またはそれより新しい版に更新します。古い版では、画面共有の弱点があるため開きません。
+2. システム設定の「一般」→「共有」で画面共有をオンにし、アクセスを許可する対象を自分のユーザーに絞ります。
+3. Tailscale に Mac と iPhone をつなぎ、管理画面の DNS で HTTPS の証明書を有効にします。
+4. Tailscale のアクセスの規則で、Mac の 8443 番に届く機器を自分のものに絞ります。
+
+### 2. warifuri への受け渡し
+
+サーバーと Mac の `warifuri.env` に書きます。URL は、両方に同じものを書きます。
+
+```
+# サーバーの warifuri.env
+WARIFURI_SCREEN_MAC_URL=https://my-mac.example.ts.net:8443
+WARIFURI_SCREEN_MAC_DEVICE=my-mac
+# Mac の warifuri.env
+WARIFURI_SCREEN_MAC_URL=https://my-mac.example.ts.net:8443
+WARIFURI_SCREEN_MAC_USER=alex@example.com
+```
+
+`WARIFURI_SCREEN_MAC_DEVICE` は、Mac を `warifuri connect` でつないだときのデバイスの名前です。`WARIFURI_SCREEN_MAC_USER` は、Tailscale のログイン名です。サーバーの `warifuri serve` を起動し直し、Mac で次を動かします。
+
+```bash
+warifuri mac-screen
+```
+
+Mac の画面を開けるのは、これが動いているあいだです。ログインしたら自動で動くようにするには、launchd に登録します。
+
+### 3. 作業中の知らせ
+
+Mac の Claude Code の `~/.claude/settings.json` にフックを足すと、Claude がブラウザや画面を操作しているあいだ、札が自動で出ます。送るのは、作業中、操作待ち、終わりの3つです。会話の中身は送りません。`PreToolUse` は、ユーザーが Mac の画面を操作しているあいだ、Claude が画面を撮ったり読んだりするのを止めます。
+
+```json
+{
+  "hooks": {
+    "PreToolUse": [{ "matcher": "mcp__(claude-in-chrome|computer-use)__.*", "hooks": [{ "type": "command", "command": "warifuri hook screen" }] }],
+    "PostToolUse": [{ "matcher": "mcp__(claude-in-chrome|computer-use)__.*", "hooks": [{ "type": "command", "command": "warifuri hook screen" }] }],
+    "Notification": [{ "hooks": [{ "type": "command", "command": "warifuri hook screen" }] }],
+    "Stop": [{ "hooks": [{ "type": "command", "command": "warifuri hook screen" }] }],
+    "SessionEnd": [{ "hooks": [{ "type": "command", "command": "warifuri hook screen" }] }]
+  }
+}
+```
+
+ほかのエージェントは、`screen` の道具で同じことを知らせます。操作を頼むときは、開いてほしいページを前に出しておき、返ってきた URL を、してほしいことと一緒にユーザーに渡します。ユーザーが札の「終わった」を押すと、待っていたエージェントが続きを始めます。
+
+### 4. 動作の確認
+
+iPhone の Tailscale をつないで `/desk/mac` を開き、「Mac の画面を開く」を押します。Mac のユーザー名とパスワードを入れて画面が出れば、つながっています。10分たつか、「画面を閉じる」を押すと閉じます。開けないときは、理由が札に出ます。
+
 ## Discord
 
 秘書の質問、朝の報告、秘書の失敗を、Discord のチャンネルに送ります。朝の報告には、1週間のカレンダーの画像も付きます(サーバーの PC に `rsvg-convert` が要ります。Debian や Ubuntu なら `librsvg2-bin`)。秘書の画面を開いていなくても、判断が要ることに気づけます。夜の時間帯に起きたことは、夜が明けてからまとめて送ります。

@@ -60,6 +60,7 @@ import { decideStop, STATE_FILE as STOP_STATE_FILE } from './client/stop-hook.mj
 import { BIND_STATE_FILE } from './client/origin-bind.mjs';
 import * as origin from './client/origin.mjs';
 import { decideBrief, decideNews } from './client/brief-hook.mjs';
+import { decideScreen, SCREEN_STATE_FILE, SCREEN_HOLD_FILE } from './client/screen-hook.mjs';
 import { decideTools } from './secretary/tool-hook.mjs';
 import * as secretary from './secretary/secretary.mjs';
 import { createScheduler } from './secretary/scheduler.mjs';
@@ -108,6 +109,9 @@ const USAGE = [
   '       warifuri hook brief',
   '       warifuri hook news',
   '       warifuri hook calendar [claude|codex]',
+  '       warifuri hook screen',
+  '       warifuri mac-screen',
+  '       warifuri screen-wait <ask>',
   '       warifuri origin run|check|status|on|off|plist',
   '       warifuri origin bind <task id> <conversation id> [--force]',
   '       warifuri secretary enable|disable',
@@ -575,6 +579,7 @@ function runServe(args) {
       transit,
       // デスク: the secretary's errands in the work machine's browser, and its window on the Web screens.
       desk,
+      screenMac: { url: values.WARIFURI_SCREEN_MAC_URL ?? null, device: values.WARIFURI_SCREEN_MAC_DEVICE ?? null },
     });
   } catch (err) {
     chat.stop();
@@ -963,7 +968,7 @@ async function runHook(args) {
     await new Promise((resolve) => (out ? process.stdout.write(`${out}\n`, resolve) : resolve()));
     process.exit(0);
   }
-  const which = args[0] === 'calendar' ? decideCalendar : args[0] === 'stop' ? decideStop : args[0] === 'brief' ? decideBrief : args[0] === 'news' ? decideNews : decide;
+  const which = args[0] === 'calendar' ? decideCalendar : args[0] === 'stop' ? decideStop : args[0] === 'brief' ? decideBrief : args[0] === 'news' ? decideNews : args[0] === 'screen' ? decideScreen : decide;
   // hook calendar names the harness it runs in (claude or codex), for its calendar route.
   const harness = args[0] === 'calendar' && ['claude', 'codex'].includes(args[1]) ? args[1] : null;
   const rest = args.slice(harness ? 2 : 1);
@@ -984,6 +989,7 @@ async function runHook(args) {
         url: v.WARIFURI_SERVER_URL, key: readKey(v.WARIFURI_DEVICE_KEY_FILE), gate: v.WARIFURI_GATE,
         ...(setting ? { route: v[setting], setting } : {}),
         ...(args[0] === 'brief' ? { brief: v.WARIFURI_BRIEF, login: origin.loginDaysLeft(cfg.home) } : {}),
+        ...(args[0] === 'screen' ? { screenFile: path.join(cfg.home, SCREEN_STATE_FILE), holdFile: path.join(cfg.home, SCREEN_HOLD_FILE) } : {}),
         ...(args[0] === 'news' ? { brief: v.WARIFURI_BRIEF } : {}),
         ...(args[0] === 'stop' ? { stop: v.WARIFURI_STOP, capture: v.WARIFURI_CAPTURE, stateFile: path.join(cfg.home, STOP_STATE_FILE), bindStateFile: path.join(cfg.home, BIND_STATE_FILE) } : {}),
       });
@@ -994,6 +1000,58 @@ async function runHook(args) {
   // Exit at once: an open connection to the server must not keep the hook waiting.
   await new Promise((resolve) => (output ? process.stdout.write(`${output}\n`, resolve) : resolve()));
   process.exit(0);
+}
+
+// warifuri mac-screen: the helper that opens this Mac's screen to the person's phone when they
+// ask for it on the Web screens (src/client/mac-screen.mjs). Runs until it is stopped.
+async function runMac(args) {
+  const { values } = parseArgs({ args, options: flagOptions('mac-screen') });
+  const cfg = loadConfig({ flags: values, command: 'mac-screen' });
+  if (cfg.problems.length) return usage(cfg.problems.join('; '));
+  const v = cfg.values;
+  const key = readKey(v.WARIFURI_DEVICE_KEY_FILE);
+  const missing = ['WARIFURI_SERVER_URL', 'WARIFURI_SCREEN_MAC_URL', 'WARIFURI_SCREEN_MAC_USER'].filter((n) => !v[n]);
+  if (!key) missing.push('WARIFURI_DEVICE_KEY_FILE');
+  if (missing.length) return usage(`mac-screen needs ${missing.join(', ')}`);
+  if (process.platform !== 'darwin') return usage('mac-screen runs on a Mac only');
+  // Loaded only here: nothing else needs its packages.
+  const { runMacScreen } = await import('./client/mac-screen.mjs');
+  const stopping = new AbortController();
+  for (const s of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(s, () => stopping.abort());
+  await runMacScreen(
+    { server: v.WARIFURI_SERVER_URL, key, url: v.WARIFURI_SCREEN_MAC_URL, user: v.WARIFURI_SCREEN_MAC_USER, holdFile: path.join(cfg.home, SCREEN_HOLD_FILE) },
+    { signal: stopping.signal, log: (line) => process.stdout.write(`${new Date().toISOString()} warifuri mac-screen: ${line}\n`) },
+  );
+  return 0;
+}
+
+// warifuri screen-wait <ask>: ends when the person presses 終わった for that ask of the screen
+// tool (0), or when nobody will any more (1). Run in the background, its end wakes the agent.
+async function runScreenWait(args) {
+  const { values, positionals } = parseArgs({ args, options: flagOptions('screen-wait'), allowPositionals: true });
+  const cfg = loadConfig({ flags: values, command: 'screen-wait' });
+  if (cfg.problems.length) return usage(cfg.problems.join('; '));
+  if (positionals.length !== 1) return usage('screen-wait takes one ask');
+  const url = cfg.values.WARIFURI_SERVER_URL;
+  const key = readKey(cfg.values.WARIFURI_DEVICE_KEY_FILE);
+  if (!url || !key) return usage('screen-wait needs WARIFURI_SERVER_URL and WARIFURI_DEVICE_KEY_FILE');
+  for (;;) {
+    let state = null;
+    try {
+      const res = await fetch(`${url.replace(/\/+$/, '')}/api/screens/wait?ask=${encodeURIComponent(positionals[0])}`, {
+        headers: { authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(40_000),
+      });
+      if ([401, 403, 404].includes(res.status)) return usage(`the server answered ${res.status}`);
+      if (res.ok) ({ state } = await res.json());
+    } catch {
+      // Out of reach for now: asked again.
+    }
+    if (state && state !== 'waiting') {
+      process.stdout.write(`${state}\n`);
+      return state === 'finished' ? 0 : 1;
+    }
+    if (!state) await new Promise((resolve) => setTimeout(resolve, 5000));
+  }
 }
 
 // warifuri origin: the answerer of 元の会話への質問 on this machine (src/client/origin.mjs).
@@ -1131,8 +1189,14 @@ function main(argv) {
     return undefined;
   }
   if (command === 'hook') {
-    if (!['gate', 'stop', 'brief', 'news', 'calendar', 'tools'].includes(rest[0])) return usage('hook takes gate, stop, brief, news, calendar or tools');
+    if (!['gate', 'stop', 'brief', 'news', 'calendar', 'tools', 'screen'].includes(rest[0])) return usage('hook takes gate, stop, brief, news, calendar, tools or screen');
     runHook(rest);
+    return undefined;
+  }
+  if (command === 'mac-screen' || command === 'screen-wait') {
+    (command === 'mac-screen' ? runMac(rest) : runScreenWait(rest)).then((code) => {
+      process.exitCode = code;
+    });
     return undefined;
   }
   if (command === '--version' || command === '-v') {

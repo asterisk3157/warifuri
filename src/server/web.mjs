@@ -43,6 +43,7 @@ import { rateLimit } from './limit.mjs';
 import { cleanClientName } from './oauth.mjs';
 import { createCameraRelay, cameraView } from './camera-relay.mjs';
 import { upstreamPath, isWindowApi } from '../desk/relay.mjs';
+import { createScreens, SCREENS } from '../desk/screens.mjs';
 
 // Pictures a sent message shows in its bubble; other files show only their name.
 // How long the numbers of the home lab's monitoring are kept before asking again.
@@ -386,6 +387,7 @@ export function createWeb({
   cameras = [],
   cameraAuth = null,
   desk = null,
+  screens = createScreens(),
   limit = { max: 600, windowMs: 60_000 },
   now = Date.now,
   startedAt = now(),
@@ -472,7 +474,7 @@ export function createWeb({
     const id = store.newSession();
     guard(res);
     res.cookie(cookieName, id, { httpOnly: true, sameSite: 'strict', secure, path: '/', maxAge: SESSION_MS });
-    res.json({ next: '/calendar' });
+    res.json({ next: takeNext(req, res) });
   });
 
   router.get('/', limited, (req, res) => res.redirect(302, '/calendar'));
@@ -487,9 +489,40 @@ export function createWeb({
   // デスク likewise, only when its window is set (src/desk), and it frames this origin too.
   const deskWindow = Boolean(desk?.window);
   const cameraCsp = pageCsp(cameras.length > 0 || deskWindow);
-  for (const p of [...PAGES, ...(cameras.length ? ['camera'] : []), ...(deskWindow ? ['desk'] : [])]) {
-    router.get(`/${p}`, limited, (req, res) => {
+  // デスク also shows the screens agents work on (src/desk/screens.mjs): it is there when a window
+  // or the Mac's page is set, or once an agent said it works on one.
+  const deskScreens = async () => {
+    const linux = deskWindow ? desk.use(await desk.read().catch(() => ({ holder: 'none', task: null, last: null }))) : null;
+    return Object.entries(SCREENS).flatMap(([id, name]) => {
+      const said = screens.use(id);
+      const set = id === 'linux' ? deskWindow : screens.canOpen;
+      if (!set && !said.working && !said.needs_you && !said.recent) return [];
+      const working = said.working || Boolean(id === 'linux' && linux?.working);
+      return [{ id, name, ...said, working, recent: !working && !said.needs_you && (said.recent || Boolean(id === 'linux' && linux?.recent)) }];
+    });
+  };
+  const deskPages = ['desk', ...Object.keys(SCREENS).map((id) => `desk/${id}`)];
+  // Where a login goes on to: the page that asked for it, kept in a short cookie. Only the pages
+  // served here are ever written there or taken from it.
+  const pageNames = [...PAGES, ...(cameras.length ? ['camera'] : []), ...deskPages];
+  const nextCookie = `${cookieName}_next`;
+  const nextOptions = { httpOnly: true, sameSite: 'lax', secure, path: '/' };
+  const takeNext = (req, res) => {
+    const kept = req ? readCookie(req, nextCookie) : '';
+    if (kept) res.clearCookie(nextCookie, nextOptions);
+    return `/${pageNames.find((p) => encodeURIComponent(p) === kept) ?? 'calendar'}`;
+  };
+  for (const p of pageNames) {
+    router.get(`/${p}`, limited, async (req, res, next) => {
+      if (deskPages.includes(p) && !deskWindow && !(await deskScreens()).length) return next();
       if (!allowed(req)) {
+        // A link on another site: the browser leaves the Strict cookie out, though the person may
+        // be logged in. Opened once more (and only once) from a page of our own, it goes along.
+        if (req.headers['sec-fetch-site'] === 'cross-site' && !('again' in req.query)) {
+          notice(res, 200, '開いています', '', { href: `/${p}?again`, text: '開く', refresh: true });
+          return;
+        }
+        res.cookie(nextCookie, p, { ...nextOptions, maxAge: LOGIN_MS });
         if (githubLogin) notice(res, 401, 'warifuri へようこそ', '', { href: '/web/login/github', text: 'GitHub でログイン', button: true });
         else notice(res, 401, 'warifuri へようこそ', 'warifuri serve が起動したときに表示した、ログインの URL を開いてください。');
         return;
@@ -575,16 +608,12 @@ export function createWeb({
   const serverLabel = publicUrl ? 'サーバー' : 'ローカルホスト';
   const mcpUrl = (req) => `${origin(req)}/mcp`;
 
-  // The machines whose screen can be opened here, and whether each is in use: a phone gives one
-  // a tab only then. One so far (デスク); the pages take any number. id is also the page's path.
-  const screens = async () => {
-    if (!deskWindow) return [];
-    return [{ id: 'desk', name: 'デスク', ...desk.use(await desk.read()) }];
-  };
+  // The machines whose screen can be opened here or is worked on, and whether each is in use: a
+  // phone gives デスク a tab only then.
   // Read every few seconds by an open page, so it is only this.
   api.get('/screens', async (req, res, next) => {
     try {
-      return res.json({ screens: await screens() });
+      return res.json({ screens: await deskScreens() });
     } catch (err) {
       return next(err);
     }
@@ -605,9 +634,40 @@ export function createWeb({
       cameras: cameras.length > 0,
       // Whether デスク is in the menu (its window is set).
       desk: deskWindow,
-      // A state that cannot be read hides no page: the machine is then listed as not in use.
-      screens: await screens().catch(() => [{ id: 'desk', name: 'デスク', working: false, recent: false }]),
+      screens: await deskScreens(),
     });
+  });
+
+  // デスク as its page draws it: each screen, and with the Mac whether its picture can be opened
+  // and is open (its address only then), with Linux who holds the controls (or null: no window).
+  api.get('/desk/screens', async (req, res, next) => {
+    try {
+      const [list, linux] = await Promise.all([deskScreens(), desk?.relay ? desk.read().then(deskAnswer) : null]);
+      return res.json({ screens: list, mac: screens.mac(), linux });
+    } catch (err) {
+      return next(err);
+    }
+  });
+  // The person's wish to see the Mac, from this login only: open for a while, or closed.
+  api.post('/desk/mac', sameOrigin, smallJson, (req, res) => {
+    const action = req.body?.action;
+    if (action !== 'open' && action !== 'close') return res.status(400).json({ error: 'action must be open or close' });
+    return res.json(action === 'open' ? screens.open() : screens.close());
+  });
+  // 終わった: the person did what an agent asked for on a screen; the agent that waits hears of it.
+  // On Linux the controls the person took go back first, so that it can go on at once.
+  api.post('/desk/finish', sameOrigin, smallJson, async (req, res, next) => {
+    const screen = req.body?.screen;
+    if (!Object.hasOwn(SCREENS, screen ?? '')) return res.status(400).json({ error: 'screen must be mac or linux' });
+    try {
+      if (screen === 'linux' && desk?.relay && (await desk.read()).holder === 'owner') {
+        await desk.give();
+        await desk.relay.sync();
+      }
+      return res.json({ finished: screens.finish(screen) });
+    } catch (err) {
+      return next(err);
+    }
   });
 
   // デスク: who holds the work machine's controls (none, secretary, owner), the errand a worker
@@ -1427,11 +1487,12 @@ export function createWeb({
   });
   router.use('/web/api', api);
 
-  // Starts a session after the GitHub login, and moves on to the calendar with a page of its
+  // Starts a session after the GitHub login, and moves on (takeNext) with a page of its
   // own, so that the next request is same-site and the Strict cookie goes.
-  const finishLogin = (res) => {
+  const finishLogin = (res, req = null) => {
+    const next = takeNext(req, res);
     res.cookie(cookieName, store.newSession(), { httpOnly: true, sameSite: 'strict', secure, path: '/', maxAge: SESSION_MS });
-    notice(res, 200, 'ログインしました', '', { href: '/calendar', text: 'カレンダーを開く', refresh: true });
+    notice(res, 200, 'ログインしました', '', { href: next, text: '開く', refresh: true });
   };
 
   const closeUpgrades = () => {

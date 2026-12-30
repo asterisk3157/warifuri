@@ -1,6 +1,6 @@
 // The one-time login page. The token comes after the # of the URL that `warifuri serve`
 // printed, so it never reaches a proxy or a server log. This posts it back once, drops it
-// from the address bar and history, and goes on to the calendar.
+// from the address bar and history, and goes on to the page that was asked for.
 
 const token = new URLSearchParams(location.hash.slice(1)).get('token') ?? '';
 history.replaceState(null, '', location.pathname);
