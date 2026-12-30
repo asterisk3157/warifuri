@@ -8,6 +8,8 @@ body { position: fixed; top: 0; left: 0; right: 0; height: 100dvh; margin: 0; ov
 body > canvas { display: none !important; }
 /* Left for another app: the phone keeps a picture of the page, and it is not to show the Mac. */
 .away #screen { visibility: hidden; }
+/* The Linux screen is a page in a frame: fingers are taken before it. */
+#picture iframe { display: block; width: 100%; height: 100%; border: 0; pointer-events: none; }
 #spot { position: absolute; width: 36px; height: 36px; margin: -18px 0 0 -18px; border: 2px solid #fff; border-radius: 50%; background: rgb(52 120 176 / .45); opacity: 0; pointer-events: none; }
 #spot.on { animation: spot .35s ease-out; }
 #spot.rest { opacity: 1; transform: scale(1.35); }
@@ -34,5 +36,5 @@ button:disabled { opacity: .45; }
 #typed { position: absolute; bottom: 0; left: 0; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; font-size: 16px; }
 @media (max-width: 359px) { button { padding: 0 9px; font-size: 14px; } }
 /* With a mouse the picture is pressed directly, and is not enlarged. */
-@media (hover: hover) and (pointer: fine) { #zoom { display: none; } }
+@media (hover: hover) and (pointer: fine) { #zoom { display: none; } #picture iframe { pointer-events: auto; } }
 @media (prefers-reduced-motion: reduce) { #spot.on { animation-duration: .01s; } }

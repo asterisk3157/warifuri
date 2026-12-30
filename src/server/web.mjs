@@ -276,7 +276,7 @@ function readCookie(req, name) {
 // The pages' policy. With cameras, the pages may also frame this origin: カメラ shows the
 // relayed live views (camera-relay.mjs), which come from here.
 export function pageCsp(frames = false) {
-  return "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; " +
+  return "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; " +
     `font-src 'self'; ${frames ? "frame-src 'self'; " : ''}base-uri 'none'; form-action 'self'; frame-ancestors 'none'`;
 }
 const PAGE_CSP = pageCsp();
@@ -319,6 +319,8 @@ function buildOf(dir) {
   return hash.digest('hex').slice(0, 12);
 }
 
+// The page of the Mac's screen, whose parts the Linux screen uses too.
+const SCREEN_DIR = fileURLToPath(new URL('../client/mac-screen/', import.meta.url));
 export const PUBLIC_PAGES = ['/about', '/privacy'];
 // Where the work machine's window (デスク) is passed on.
 export const DESK_PREFIX = '/web/desk';
@@ -542,6 +544,22 @@ export function createWeb({
       const about = await aboutOf(req).catch(() => null);
       const data = about ? `<script type="application/json" id="wf-about">${JSON.stringify(about).replace(/</g, '\\u003c')}</script>\n` : '';
       res.type('html').send(html.replace('</head>', () => `${data}</head>`));
+    });
+  }
+
+  // The Linux screen while the person works it: the Mac's page (src/client/mac-screen) with this
+  // server's window in it. Its parts are the Mac's own files, public like the rest of /web.
+  if (desk?.relay) {
+    router.get('/desk/linux/open', limited, (req, res) => {
+      if (!allowed(req)) return res.redirect('/desk/linux');
+      guard(res, cameraCsp);
+      return res.type('html').send(fs.readFileSync(path.join(assetsDir, 'linux.html'), 'utf8'));
+    });
+  }
+  for (const name of ['page.css', 'hands.js', 'touch.js']) {
+    router.get(`/web/screen/${name}`, (req, res) => {
+      res.set({ 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'private, no-cache' });
+      res.sendFile(name, { root: SCREEN_DIR, cacheControl: false });
     });
   }
 

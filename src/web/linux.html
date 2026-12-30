@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<!-- The same page as the Mac's (src/client/mac-screen/index.html), without its login. -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<title>Linux</title>
+<link rel="stylesheet" href="/web/screen/page.css">
+<script type="module" src="/web/linux.js"></script>
+</head>
+<body>
+<main id="screen"><div id="picture"></div><i id="spot"></i></main>
+<div id="note"><p id="say" role="status">接続しています</p><button id="again" class="main" hidden>もう一度つなぐ</button></div>
+<div id="extra" hidden>
+  <button data-key="esc">esc</button>
+  <button data-key="tab">tab</button>
+  <button data-key="left" aria-label="左">←</button>
+  <button data-key="up" aria-label="上">↑</button>
+  <button data-key="down" aria-label="下">↓</button>
+  <button data-key="right" aria-label="右">→</button>
+</div>
+<footer>
+  <span id="left"></span>
+  <button id="zoom" aria-pressed="false" disabled>拡大</button>
+  <button id="keys" aria-pressed="false" disabled>キーボード</button>
+  <button id="close" class="main">操作を返す</button>
+</footer>
+<textarea id="typed" aria-label="Linux に送る文字" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" tabindex="-1"></textarea>
+</body>
+</html>

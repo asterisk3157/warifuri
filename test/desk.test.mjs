@@ -262,8 +262,21 @@ test('the Web screens: デスク, its state, the controls, and the window passed
   assert.equal(win.seen.at(-1).user, 'owner');
   assert.equal((await screens())[0].working, true, 'in use while the person holds it');
   assert.equal((await screens('/about'))[0].working, true);
+  const open = await fetch(`${base}/desk/linux/open`, { headers: { cookie } });
+  assert.equal(open.status, 200);
+  assert.match(open.headers.get('content-security-policy'), /frame-src 'self'/);
+  const out = await fetch(`${base}/desk/linux/open`, { redirect: 'manual' });
+  assert.deepEqual([out.status, out.headers.get('location')], [302, '/desk/linux'], 'no login: to the page that asks for it');
+  for (const name of ['page.css', 'hands.js', 'touch.js']) assert.equal((await fetch(`${base}/web/screen/${name}`)).status, 200, name);
+  assert.equal((await fetch(`${base}/web/screen/page.js`)).status, 404);
   assert.equal((await (await control('return')).json()).holder, 'none');
   assert.equal((await screens())[0].working, false);
+});
+
+test('the Linux screen has the same parts, in the same order and words, as the Mac\'s', () => {
+  const read = (p) => fs.readFileSync(new URL(p, import.meta.url), 'utf8').replaceAll('\r\n', '\n'); // as git writes them on Windows
+  const body = (html) => html.slice(html.indexOf('<body>')).replace(/<form[\s\S]*?<\/iframe>\n/, '').replaceAll('Linux', 'Mac');
+  assert.equal(body(read('../src/web/linux.html')), body(read('../src/client/mac-screen/index.html')));
 });
 
 test('without the window, デスク is not a page and its API is not there', async (t) => {
