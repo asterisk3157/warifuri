@@ -236,14 +236,15 @@ WARIFURI_DESK_VIEWER_AUTH=viewer:<パスワード>
 
 ## Mac の画面を iPhone で開く
 
-エージェントが Mac の画面で作業していると、Web 画面のデスクに札が出ます。ユーザーの操作が要るときは、札から Mac の画面を開いて、iPhone で押せます。画面と操作は iPhone と Mac のあいだを Tailscale で直接流れ、warifuri のサーバーは通りません。
+エージェントが Mac の画面で作業していると、Web 画面のデスクに札が出ます。ユーザーの操作が要るときは、札の「Mac を操作する」から Mac の画面を開いて、iPhone で押せます。画面と操作は iPhone と Mac のあいだを Tailscale で直接流れ、warifuri のサーバーは通りません。
 
 ### 1. Mac の用意
 
 1. macOS を 26.7.2、27.2、15.8.2 のどれか、またはそれより新しい版に更新します。古い版では、画面共有の弱点があるため開きません。
 2. システム設定の「一般」→「共有」で画面共有をオンにし、アクセスを許可する対象を自分のユーザーに絞ります。
 3. Tailscale に Mac と iPhone をつなぎ、管理画面の DNS で HTTPS の証明書を有効にします。
-4. Tailscale のアクセスの規則で、Mac の 8443 番に届く機器を自分のものに絞ります。
+4. 管理画面の Machines で、iPhone のアドレス(`100.` で始まるもの)を控えます。手順2で使います。
+5. 画面共有の 5900 番に、ほかの機器から届かないようにします。warifuri は Mac の中からつなぐので、外から届く必要はありません。
 
 ### 2. warifuri への受け渡し
 
@@ -256,9 +257,10 @@ WARIFURI_SCREEN_MAC_DEVICE=my-mac
 # Mac の warifuri.env
 WARIFURI_SCREEN_MAC_URL=https://my-mac.example.ts.net:8443
 WARIFURI_SCREEN_MAC_USER=alex@example.com
+WARIFURI_SCREEN_MAC_PHONE=100.64.0.7
 ```
 
-`WARIFURI_SCREEN_MAC_DEVICE` は、Mac を `warifuri connect` でつないだときのデバイスの名前です。`WARIFURI_SCREEN_MAC_USER` は、Tailscale のログイン名です。サーバーの `warifuri serve` を起動し直し、Mac で次を動かします。
+`WARIFURI_SCREEN_MAC_DEVICE` は、Mac を `warifuri connect` でつないだときのデバイスの名前です。`WARIFURI_SCREEN_MAC_USER` は、Tailscale のログイン名です。`WARIFURI_SCREEN_MAC_PHONE` は、iPhone のアドレスです。書いておくと、同じログイン名のほかの機器からは開けません。サーバーの `warifuri serve` を起動し直し、Mac で次を動かします。
 
 ```bash
 warifuri mac-screen
@@ -273,8 +275,8 @@ Mac の Claude Code の `~/.claude/settings.json` にフックを足すと、Cla
 ```json
 {
   "hooks": {
-    "PreToolUse": [{ "matcher": "mcp__(claude-in-chrome|computer-use)__.*", "hooks": [{ "type": "command", "command": "warifuri hook screen" }] }],
-    "PostToolUse": [{ "matcher": "mcp__(claude-in-chrome|computer-use)__.*", "hooks": [{ "type": "command", "command": "warifuri hook screen" }] }],
+    "PreToolUse": [{ "matcher": "Bash|mcp__(claude-in-chrome|computer-use|macworkspace)__.*", "hooks": [{ "type": "command", "command": "warifuri hook screen" }] }],
+    "PostToolUse": [{ "matcher": "mcp__(claude-in-chrome|computer-use|macworkspace)__.*", "hooks": [{ "type": "command", "command": "warifuri hook screen" }] }],
     "Notification": [{ "hooks": [{ "type": "command", "command": "warifuri hook screen" }] }],
     "Stop": [{ "hooks": [{ "type": "command", "command": "warifuri hook screen" }] }],
     "SessionEnd": [{ "hooks": [{ "type": "command", "command": "warifuri hook screen" }] }]
@@ -282,11 +284,23 @@ Mac の Claude Code の `~/.claude/settings.json` にフックを足すと、Cla
 }
 ```
 
-ほかのエージェントは、`screen` の道具で同じことを知らせます。操作を頼むときは、開いてほしいページを前に出しておき、返ってきた URL を、してほしいことと一緒にユーザーに渡します。ユーザーが札の「終わった」を押すと、待っていたエージェントが続きを始めます。
+ほかのエージェントは、`screen` の道具で同じことを知らせます。操作を頼むときは、開いてほしいページを前に出しておき、返ってきた URL を、してほしいことと一緒にユーザーに渡します。ユーザーが「操作を返す」か、札の「終わった」を押すと、待っていたエージェントが続きを始めます。
 
-### 4. 動作の確認
+### 4. 使い方
 
-iPhone の Tailscale をつないで `/desk/mac` を開き、「Mac の画面を開く」を押します。Mac のユーザー名とパスワードを入れて画面が出れば、つながっています。10分たつか、「画面を閉じる」を押すと閉じます。開けないときは、理由が札に出ます。
+iPhone の Tailscale をつないで `/desk/mac` を開き、「Mac を操作する」を押します。Mac のパスワードを入れて画面が出れば、つながっています。開けないときは、理由が札に出ます。
+
+| 指の動き | Mac での動き |
+|---|---|
+| 押す | クリック。続けて2回でダブルクリック |
+| 1本で動かす | スクロール |
+| 長く押して離す | 右クリック |
+| 長く押してから動かす | ドラッグ |
+| 2本で広げる、動かす | 画面を拡大し、見える場所を変える |
+
+「キーボード」を押すと、iPhone のキーボードで打てます。打った文字は1文字ずつ Mac に送り、記録しません。esc、tab、矢印は、キーボードの上のボタンで送ります。
+
+「操作を返す」を押すと、画面が閉じ、待っているエージェントに終わったことが伝わります。10分たったときも閉じます。このときは、頼まれたことが済んでいるか分からないので、デスクの「終わった」を押すまでエージェントは待ちます。
 
 ## Discord
 

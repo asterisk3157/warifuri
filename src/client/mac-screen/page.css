@@ -1,19 +1,38 @@
-:root { color-scheme: dark; --bar: 64px; }
+:root { color-scheme: dark; }
 * { box-sizing: border-box; }
-html, body { height: 100%; margin: 0; overflow: hidden; overscroll-behavior: none; background: #111418; color: #e8eaed; font: 16px/1.5 -apple-system, 'Hiragino Sans', 'Noto Sans JP', sans-serif; }
-body { display: flex; flex-direction: column; height: 100dvh; padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left); }
-#screen { flex: 1 1 0; min-height: 0; touch-action: none; }
-#say { position: absolute; left: 0; right: 0; top: 38%; margin: 0; padding: 0 24px; text-align: center; }
-#say:empty, [hidden] { display: none !important; }
+html { height: 100%; overflow: hidden; background: #111418; }
+body { position: fixed; top: 0; left: 0; right: 0; height: 100dvh; margin: 0; overflow: hidden; overscroll-behavior: none; display: flex; flex-direction: column; padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left); background: #111418; color: #e8eaed; font: 16px/1.5 -apple-system, 'Hiragino Sans', 'Noto Sans JP', sans-serif; -webkit-text-size-adjust: 100%; }
+#screen { position: relative; flex: 1 1 0; min-height: 0; overflow: hidden; touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+#picture { position: absolute; top: 0; left: 0; transform-origin: 0 0; }
+/* noVNC draws the pointer itself on a touch screen, in the wrong place once the picture is enlarged. */
+body > canvas { display: none !important; }
+/* Left for another app: the phone keeps a picture of the page, and it is not to show the Mac. */
+.away #screen { visibility: hidden; }
+#spot { position: absolute; width: 36px; height: 36px; margin: -18px 0 0 -18px; border: 2px solid #fff; border-radius: 50%; background: rgb(52 120 176 / .45); opacity: 0; pointer-events: none; }
+#spot.on { animation: spot .35s ease-out; }
+#spot.rest { opacity: 1; transform: scale(1.35); }
+@keyframes spot { from { opacity: 1; transform: scale(.6); } to { opacity: 0; transform: scale(1.2); } }
+#note { position: absolute; left: 0; right: 0; top: 38%; padding: 0 24px; display: grid; justify-items: center; gap: 16px; text-align: center; pointer-events: none; }
+#note button { pointer-events: auto; }
+#say { margin: 0; }
+[hidden] { display: none !important; }
 #login { position: absolute; z-index: 1; left: 16px; right: 16px; top: max(24px, 14dvh); max-width: 420px; margin: auto; padding: 20px; border-radius: 16px; background: #23282e; display: grid; gap: 14px; }
 h1 { margin: 0; font-size: 20px; }
 label { display: grid; gap: 4px; font-size: 14px; }
-input { height: 46px; padding: 0 12px; border: 1px solid #59616b; border-radius: 8px; background: #14181c; color: inherit; font-size: 16px; }
-footer { flex: none; display: flex; align-items: center; gap: 8px; min-height: var(--bar); padding: 8px 12px calc(8px + env(safe-area-inset-bottom)); background: #1b2026; }
-#left { flex: 1; min-width: 0; font-size: 13px; color: #b3bac2; font-variant-numeric: tabular-nums; }
+input { width: 100%; height: 46px; padding: 0 12px; border: 1px solid #59616b; border-radius: 8px; background: #14181c; color: inherit; font-size: 16px; }
+footer, #extra { flex: none; display: flex; align-items: center; gap: 8px; padding: 8px 12px; background: #1b2026; }
+footer { min-height: 62px; padding-bottom: calc(8px + env(safe-area-inset-bottom)); }
+.typing footer { padding-bottom: 8px; }
+#extra { padding-bottom: 0; }
+#extra button { flex: 1 1 0; min-width: 0; padding: 0; }
+#left { flex: 1; min-width: 0; font-size: 13px; color: #b3bac2; font-variant-numeric: tabular-nums; white-space: nowrap; }
 button { min-height: 46px; padding: 0 12px; border: 1px solid #59616b; border-radius: 8px; background: none; color: inherit; font: inherit; font-size: 15px; font-weight: 600; white-space: nowrap; touch-action: manipulation; }
 button.main { border-color: transparent; background: #3478b0; color: #fff; }
 button[aria-pressed="true"] { background: #3b444e; }
 button:disabled { opacity: .45; }
 /* Where the phone's keyboard types: there, but not seen. 16px, so that Safari does not zoom in. */
-#typed { position: fixed; bottom: 0; left: 0; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; font-size: 16px; }
+#typed { position: absolute; bottom: 0; left: 0; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; font-size: 16px; }
+@media (max-width: 359px) { button { padding: 0 9px; font-size: 14px; } }
+/* With a mouse the picture is pressed directly, and is not enlarged. */
+@media (hover: hover) and (pointer: fine) { #zoom { display: none; } }
+@media (prefers-reduced-motion: reduce) { #spot.on { animation-duration: .01s; } }

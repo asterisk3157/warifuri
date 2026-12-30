@@ -1,6 +1,6 @@
 // `warifuri mac-screen`: the helper on the person's Mac that opens its screen to their phone.
 // It runs all the time and opens nothing by itself. It waits at the warifuri server (a request
-// it makes, so the Mac takes none) for the person to press 画面を開く there. Then, and for ten
+// it makes, so the Mac takes none) for the person to press Mac を操作する there. Then, and for ten
 // minutes at most, it
 //   - serves one page and a WebSocket on 127.0.0.1, which pass on to the Mac's own Screen
 //     Sharing (127.0.0.1:5900), and
@@ -11,7 +11,9 @@
 //
 // Who gets in: a request must come through `tailscale serve` as the one Tailscale user of the
 // settings (it writes Tailscale-User-Login, and drops one a visitor sends), for the host of the
-// settings; the WebSocket also from this page's own origin (another site's page cannot open it).
+// settings, and, when the settings name the phone, from its address in the tailnet (tailscale
+// writes X-Forwarded-For anew, too); the WebSocket also from this page's own origin (another
+// site's page cannot open it).
 // Screen Sharing then asks for the Mac's own user and password, every time.
 //
 // It does not open on a macOS whose Screen Sharing has a known hole (macosOk).
@@ -19,6 +21,7 @@
 import fs from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
+import os from 'node:os';
 import path from 'node:path';
 import { spawn, execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
@@ -62,11 +65,13 @@ function canConnect(port) {
 }
 
 // The page and the WebSocket on 127.0.0.1. url: the address the phone sees. user: the one
-// Tailscale user let in. until(): when it ends (ms). onClose: 画面を閉じる was pressed.
-export async function openWindow({ url, user, until, vncPort = 5900, backUrl, onClose }) {
+// Tailscale user let in, phones: the addresses let in (none: all of that user's). account: the
+// Mac's user, written into the login. until(): when it ends (ms). onClose: 操作を返す was pressed.
+export async function openWindow({ url, user, phones = [], account = '', until, vncPort = 5900, backUrl, onClose }) {
   const own = new URL(url);
   const allowed = (req) =>
-    String(req.headers['tailscale-user-login'] ?? '').toLowerCase() === user.toLowerCase() && req.headers.host === own.host;
+    String(req.headers['tailscale-user-login'] ?? '').toLowerCase() === user.toLowerCase() && req.headers.host === own.host
+    && (!phones.length || phones.includes(req.headers['x-forwarded-for']));
   const guard = {
     'Content-Security-Policy': `default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' wss://${own.host}; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
     'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'Cache-Control': 'no-store',
@@ -82,10 +87,10 @@ export async function openWindow({ url, user, until, vncPort = 5900, backUrl, on
       return undefined;
     }
     if (req.method !== 'GET') return say(res, 405, 'method not allowed');
-    if (name === '/state') return say(res, 200, JSON.stringify({ left_ms: Math.max(0, until() - Date.now()), back: backUrl }), 'application/json');
-    // The page's three files, and noVNC's scripts. A name holds no `..`.
+    if (name === '/state') return say(res, 200, JSON.stringify({ left_ms: Math.max(0, until() - Date.now()), back: backUrl, account }), 'application/json');
+    // The page's own files, and noVNC's scripts. A name holds no `..`.
     const file = name === '/' ? path.join(PAGE, 'index.html')
-      : /^\/page\.(js|css)$/.test(name) ? path.join(PAGE, name)
+      : /^\/(page\.(js|css)|touch\.js)$/.test(name) ? path.join(PAGE, name)
         : /^\/novnc\/(core|vendor)(\/[A-Za-z0-9_-]+)*\/[A-Za-z0-9_-]+\.js$/.test(name) ? path.join(VNC_ROOT, name.slice('/novnc'.length)) : null;
     if (!file) return say(res, 404, 'not found');
     return fs.readFile(file, (err, body) => (err ? say(res, 404, 'not found') : say(res, 200, body, TYPES[path.extname(file)])));
@@ -165,9 +170,9 @@ const bringFront = (app) => {
 };
 
 // The helper itself. holdFile: where it says to the screen hook of this Mac that the person is at
-// the screen (src/client/screen-hook.mjs), or null. settings: { server, key, url, user }. io: what tests replace.
+// the screen (src/client/screen-hook.mjs), or null. settings: { server, key, url, user, phones }. io: what tests replace.
 // Resolves when `signal` aborts.
-export async function runMacScreen({ server, key, url, user, holdFile = null }, { signal, log = () => {}, io = {} } = {}) {
+export async function runMacScreen({ server, key, url, user, phones = [], holdFile = null }, { signal, log = () => {}, io = {} } = {}) {
   const { platform = process.platform, version = macosVersion, bin = tailscaleBin(), vncPort = 5900, fetchImpl = fetch, retryMs = RETRY_MS, maxMs = MAX_MS, front = bringFront } = io;
   const base = server.replace(/\/+$/, '');
   const headers = { authorization: `Bearer ${key}`, 'content-type': 'application/json' };
@@ -202,7 +207,7 @@ export async function runMacScreen({ server, key, url, user, holdFile = null }, 
     was.window?.close();
     was.serve?.stop();
     log(`closed (${reason})`);
-    await answer({ id: was.id, state: 'closed', reason: 'ended' }).catch(() => {});
+    await answer({ id: was.id, state: 'closed', reason: reason === 'pressed' ? 'returned' : 'ended' }).catch(() => {});
   };
   const begin = async (id, app) => {
     const refuse = (reason) => {
@@ -219,7 +224,7 @@ export async function runMacScreen({ server, key, url, user, holdFile = null }, 
       log(`could not bring ${app} to the front`);
     }
     try {
-      mine.window = await openWindow({ url, user, until: () => mine.until, vncPort, backUrl: `${base}/desk/mac`, onClose: () => close('pressed') });
+      mine.window = await openWindow({ url, user, phones, account: os.userInfo().username, until: () => mine.until, vncPort, backUrl: `${base}/desk/mac`, onClose: () => close('pressed') });
       mine.serve = await startServe({ bin, httpsPort, port: mine.window.port });
       const { until } = await answer({ id, state: 'open' });
       // No longer wanted by the time it was open.

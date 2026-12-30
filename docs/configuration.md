@@ -103,6 +103,7 @@ warifuri の設定とデータベースは、データのフォルダにまと�
 | `WARIFURI_SCREEN_MAC_URL` | デスクから開く Mac の画面のページ。https://ホスト名:ポート の形で、Mac の warifuri mac-screen が tailscale serve で出す。サーバーと Mac の両方に、同じ値を書く。WARIFURI_SCREEN_MAC_DEVICE と一緒に設定するまで、Mac の画面は開けない | なし |  |  | serve、mac-screen |
 | `WARIFURI_SCREEN_MAC_DEVICE` | Mac の warifuri mac-screen が使うデバイスの名前。画面を開く合図は、このデバイスに送る | なし |  |  | serve |
 | `WARIFURI_SCREEN_MAC_USER` | Mac の画面を開ける Tailscale のユーザー(ログイン名)。ほかのユーザーには、ページも画面も出さない | なし |  |  | mac-screen |
+| `WARIFURI_SCREEN_MAC_PHONE` | Mac の画面を開ける機器の、Tailscale のアドレス。カンマで区切って並べる。なければ、WARIFURI_SCREEN_MAC_USER のすべての機器から開ける | なし |  |  | mac-screen |
 | `WARIFURI_DESK_OWNER_AUTH` | デスクの画面(KasmVNC)の、操作できる利用者。user:password の形。本人がデスクを引き継いだときだけ使い、ブラウザには渡さない | なし |  | 秘密 | serve |
 | `WARIFURI_DESK_VIEWER_AUTH` | デスクの画面(KasmVNC)の、見るだけの利用者。user:password の形。ブラウザには渡さない | なし |  | 秘密 | serve |
 | `WARIFURI_DISCORD_TOKEN` | 秘書の質問、朝の報告、失敗を Discord に送るボットのトークン。ファイル(_FILE)なら、トークンだけか DISCORD_BOT_TOKEN= の1行を置く。WARIFURI_DISCORD_CHANNEL と一緒に設定すると送る | なし |  | 秘密 | serve、secretary |

@@ -43,12 +43,29 @@ function view(holder) {
   return frame;
 }
 
+// This tab went to the Mac's page. Kept in the tab, so that no link from elsewhere can say 終わった.
+const AWAY = 'warifuri-mac-away';
+const away = {
+  get: () => { try { return sessionStorage.getItem(AWAY) === '1'; } catch { return false; } },
+  set: (on) => { try { if (on) sessionStorage.setItem(AWAY, '1'); else sessionStorage.removeItem(AWAY); } catch { /* Then 終わった is pressed by hand. */ } },
+};
+
 async function load(api) {
   latest = await api('/desk/screens');
+  // Back from the Mac's page: 操作を返す there also says 終わった to the agent that waits.
+  if (away.get() && latest.mac.state === 'closed') {
+    away.set(false);
+    if (latest.mac.why === 'returned' && latest.screens.some((s) => s.id === 'mac' && s.ask)) {
+      await api('/desk/finish', { method: 'POST', body: { screen: 'mac' } }).then(async () => { latest = await api('/desk/screens'); }, () => { askError = true; });
+    }
+  }
   // Pressed here, and now open: on to the Mac's page.
   if (going && latest.mac.state !== 'asked') {
     going = false;
-    if (latest.mac.url) location.assign(latest.mac.url);
+    if (latest.mac.url) {
+      away.set(true);
+      location.assign(latest.mac.url);
+    }
   }
   return latest;
 }
@@ -98,6 +115,7 @@ const WHY = {
   no_answer: 'Mac から返事がありませんでした',
   time: '時間が来たので閉じました',
   ended: '閉じました',
+  returned: '操作を返しました',
   macos_old: 'macOS が古いため開けません。Mac を更新してください',
   sharing_off: 'Mac の画面共有がオフです',
   serve_failed: 'Mac の Tailscale で開けませんでした',
@@ -111,10 +129,12 @@ function fillMac(el, s, mac, ctx) {
     going = action === 'open';
     macError = '';
     try {
-      await ctx.api('/desk/mac', { method: 'POST', body: { action } });
+      // Given back here: for an agent that waits, it is also 終わった (which closes the screen).
+      if (action === 'close' && mac.state === 'open' && s.ask) await ctx.api('/desk/finish', { method: 'POST', body: { screen: 'mac' } });
+      else await ctx.api('/desk/mac', { method: 'POST', body: { action } });
     } catch {
       going = false;
-      macError = action === 'open' ? '開けませんでした' : '閉じられませんでした';
+      macError = action === 'open' ? '開けませんでした' : '返せませんでした';
     }
     await ctx.refresh();
   };
@@ -123,13 +143,13 @@ function fillMac(el, s, mac, ctx) {
   let acts = [];
   let hint = macError || (mac.why ? WHY[mac.why] ?? '' : '');
   if (mac.state === 'open') {
-    acts = [h('a', { class: 'wf-btn-primary', href: mac.url, rel: 'noreferrer', text: '画面を表示' }), button('画面を閉じる', () => press('close'), { primary: false })];
+    acts = [h('a', { class: 'wf-btn-primary', href: mac.url, rel: 'noreferrer', text: '操作に戻る', onclick: () => away.set(true) }), button('操作を返す', () => press('close'), { primary: false })];
     hint = `あと${Math.max(1, Math.ceil((new Date(mac.until) - Date.now()) / 60000))}分で閉じます`;
   } else if (mac.state === 'asked') {
     acts = [button('開いています', null, { disabled: true }), button('やめる', () => press('close'), { primary: false })];
   } else if (!mac.can_open) hint = '画面を開く設定がまだありません';
   else {
-    acts = [button('Mac の画面を開く', () => press('open'), { disabled: !mac.here })];
+    acts = [button('Mac を操作する', () => press('open'), { disabled: !mac.here })];
     if (!mac.here) hint = 'Mac につながりません。スリープ中か、ネットワークが切れています';
   }
   el.replaceChildren(...[

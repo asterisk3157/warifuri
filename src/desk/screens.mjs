@@ -37,8 +37,9 @@ export const WAIT_MS = 25_000;
 const AWAY_MS = 10_000;
 // An ask that ended is kept this long, for the agent that comes back to it.
 const ASK_KEEP_MS = 24 * 3600_000;
-// Why the helper did not open, or closed: the page has its own words for each.
-export const REASONS = ['macos_old', 'sharing_off', 'serve_failed', 'ended'];
+// Why the helper did not open, or closed (returned: 操作を返す was pressed on the Mac's page): the
+// page has its own words for each.
+export const REASONS = ['macos_old', 'sharing_off', 'serve_failed', 'ended', 'returned'];
 
 // One line of visible characters.
 export const lineOf = (v) => (typeof v === 'string' ? [...v.replace(/[\p{Cc}\p{Cf}\u2028\u2029]+/gu, ' ').trim()].slice(0, TEXT_MAX).join('') : '');

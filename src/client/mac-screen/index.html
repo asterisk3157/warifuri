@@ -2,25 +2,33 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
 <title>Mac</title>
 <link rel="stylesheet" href="/page.css">
 <script type="module" src="/page.js"></script>
 </head>
 <body>
-<div id="screen"></div>
+<main id="screen"><div id="picture"></div><i id="spot"></i></main>
 <form id="login" hidden>
   <h1>Mac にログイン</h1>
   <label>ユーザー名<input id="user" name="username" autocomplete="username" autocapitalize="off" autocorrect="off" spellcheck="false" required></label>
   <label>パスワード<input id="password" name="password" type="password" autocomplete="current-password" required></label>
-  <button class="main">画面を表示</button>
+  <button class="main">操作を始める</button>
 </form>
-<p id="say" role="status">接続しています</p>
+<div id="note"><p id="say" role="status">接続しています</p><button id="again" class="main" hidden>もう一度つなぐ</button></div>
+<div id="extra" hidden>
+  <button data-key="esc">esc</button>
+  <button data-key="tab">tab</button>
+  <button data-key="left" aria-label="左">←</button>
+  <button data-key="up" aria-label="上">↑</button>
+  <button data-key="down" aria-label="下">↓</button>
+  <button data-key="right" aria-label="右">→</button>
+</div>
 <footer>
   <span id="left"></span>
   <button id="zoom" aria-pressed="false" disabled>拡大</button>
-  <button id="keys" disabled>キーボード</button>
-  <button id="close" class="main">画面を閉じる</button>
+  <button id="keys" aria-pressed="false" disabled>キーボード</button>
+  <button id="close" class="main">操作を返す</button>
 </footer>
 <textarea id="typed" aria-label="Mac に送る文字" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" tabindex="-1"></textarea>
 </body>
