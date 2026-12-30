@@ -1,7 +1,8 @@
 // The Mac's screen on the phone (src/client/mac-screen.mjs serves this page). noVNC draws it and
 // sends what is pressed; what the fingers mean is in touch.js. The user name and the password go
-// to the Mac's Screen Sharing alone, and the password is dropped here as soon as it is handed
-// over; keeping it is left to the phone's own passwords. What is typed is sent letter by letter, and kept nowhere.
+// to the Mac's Screen Sharing alone. They stay in this page's memory while the screen is open, to
+// connect again after the person was in another app, and are written nowhere; keeping the password
+// for good is left to the phone's own passwords. What is typed is sent letter by letter, and kept nowhere.
 
 import RFB from '/novnc/core/rfb.js';
 import { createTouch, keepIn, moved } from '/touch.js';
@@ -15,6 +16,11 @@ let live = false; // the Mac's screen is on the page
 let over = false;
 let tried = false; // a user name and a password were sent
 let refused = false;
+let kept = null; // { username, password } the Mac took, until the page or the screen is closed
+let sent = null; // the ones it has not answered yet
+let spot = null; // { z, at, pressed }: the part of the screen to come back to
+let since = 0; // when the connection was lost, while it is tried again
+const TRY_MS = 20_000; // the phone's line may take a while to come back
 
 function controls(on) {
   live = on;
@@ -25,6 +31,8 @@ function controls(on) {
 function finish(text) {
   over = true;
   rfb = null;
+  kept = sent = null;
+  $('password').value = '';
   controls(false);
   $('login').hidden = $('again').hidden = true;
   $('left').textContent = '';
@@ -44,6 +52,11 @@ function connect() {
   rfb.focusOnClick = false;
   rfb.background = '#111418';
   rfb.addEventListener('credentialsrequired', () => {
+    if (kept) {
+      tried = true;
+      mine.sendCredentials(kept);
+      return;
+    }
     say('');
     $('login').hidden = false;
     ($('user').value ? $('password') : $('user')).focus();
@@ -51,36 +64,83 @@ function connect() {
   rfb.addEventListener('connect', () => {
     say('');
     refused = false;
+    since = 0;
+    kept = sent ?? kept;
+    sent = null;
     controls(true);
+    if (spot) {
+      const was = spot;
+      spot = null;
+      pressed = was.pressed;
+      // noVNC first fits the picture into the page, and measures it as it is drawn: enlarged by
+      // then, it would come out enlarged twice.
+      frames(6, () => {
+        if (rfb !== mine || !live) return;
+        look({ ...view, z: was.z });
+        if (was.z > 1) show(was.at);
+      });
+    }
+    new ResizeObserver(() => look(view)).observe(canvas()); // the Mac's screen took another size
   });
   // Refused before anything was sent, another try would only go round.
   rfb.addEventListener('securityfailure', () => { refused = tried; });
   rfb.addEventListener('disconnect', async () => {
     if (over || rfb !== mine) return;
+    if (live) spot = { ...middle, pressed };
     controls(false);
     $('login').hidden = true;
     const again = refused;
     refused = tried = false;
+    sent = null;
     if (again) {
+      kept = null;
       connect();
       $('login').querySelector('h1').textContent = 'ログインできませんでした';
       return;
     }
-    // Cut off, as when the phone went to another app: the Mac may still be there.
-    const state = await read().catch(() => null);
-    if (over || rfb !== mine) return;
-    if (!state) return finish('接続が切れました');
-    say('接続が切れました');
-    $('again').hidden = false;
+    // Cut off, as when the phone went to another app, which stops this page: tried again by
+    // itself, once the page is in sight. The Mac waits a while (AWAY_MS in mac-screen.mjs).
+    rfb = null;
+    const first = !since;
+    since ||= Date.now();
+    if (document.hidden) return;
+    if (first) resume();
+    else if (Date.now() - since < TRY_MS) setTimeout(resume, 1000);
+    else lost();
   });
 }
-$('again').addEventListener('click', connect);
+$('again').addEventListener('click', () => {
+  since = Date.now();
+  resume();
+});
+
+let resuming = false;
+async function resume() {
+  if (over || rfb || resuming) return;
+  resuming = true;
+  $('again').hidden = true;
+  say('つなぎ直しています');
+  const state = await read().catch(() => null);
+  resuming = false;
+  if (over || rfb || document.hidden) return;
+  if (state) {
+    end = Date.now() + state.left_ms;
+    connect();
+  } else if (Date.now() - since < TRY_MS) setTimeout(resume, 1000);
+  else lost();
+}
+// The Mac closed it, or cannot be reached.
+function lost() {
+  say('つながりません。Mac の画面が閉じたときは、warifuri から開き直してください');
+  $('again').hidden = false;
+}
 
 // The form goes on to be sent (without its fields, which have no names): it is what makes the
 // phone offer to keep the password. So the field is emptied only after that.
 $('login').addEventListener('submit', () => {
   tried = true;
-  rfb?.sendCredentials({ username: $('user').value, password: $('password').value });
+  sent = { username: $('user').value, password: $('password').value };
+  rfb?.sendCredentials(sent);
   $('password').blur();
   say('接続しています');
   setTimeout(() => {
@@ -91,10 +151,13 @@ $('login').addEventListener('submit', () => {
 
 // ---- what is in sight ----
 
+const frames = (n, then) => { if (n) requestAnimationFrame(() => frames(n - 1, then)); else then(); };
+
 const box = $('screen');
 const picture = $('picture');
 let view = { z: 1, x: 0, y: 0 };
 let wide = 0;
+let middle = { z: 1, at: { x: 0.5, y: 0.5 } }; // what is in the middle; the picture is gone by the time a cut is told
 
 const canvas = () => picture.querySelector('canvas');
 // The picture as it lies in #screen when not enlarged.
@@ -108,6 +171,9 @@ function look(next) {
   view = keepIn(next, pic(), { w: box.clientWidth, h: box.clientHeight });
   picture.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.z})`;
   $('zoom').setAttribute('aria-pressed', String(view.z > 1.01));
+  if (!live || !canvas()) return;
+  const p = pic();
+  middle = { z: view.z, at: { x: ((box.clientWidth / 2 - view.x) / view.z - p.x) / p.w, y: ((box.clientHeight / 2 - view.y) / view.z - p.y) / p.h } };
 }
 // noVNC fits the Mac's screen into #picture. That stays as it is while the keyboard comes and
 // goes, and is made anew when the phone is turned.
@@ -271,7 +337,28 @@ seen?.addEventListener('scroll', fit);
 
 // ---- the end ----
 
-document.addEventListener('visibilitychange', () => document.body.classList.toggle('away', document.hidden));
+// Out of sight for long, a connection may be dead and not know it: it is made anew.
+const STALE_MS = 10_000;
+let hiddenAt = 0;
+document.addEventListener('visibilitychange', () => {
+  document.body.classList.toggle('away', document.hidden);
+  if (document.hidden) {
+    hiddenAt = Date.now();
+    return;
+  }
+  if (over) return;
+  if (since) since = Date.now();
+  if (rfb && live && Date.now() - hiddenAt > STALE_MS) {
+    since = Date.now();
+    const was = rfb;
+    spot = { ...middle, pressed };
+    controls(false);
+    rfb = null;
+    was.disconnect();
+  }
+  if (!rfb && since) resume();
+});
+window.addEventListener('pagehide', () => { kept = sent = null; });
 
 $('close').addEventListener('click', async () => {
   if (!over) {

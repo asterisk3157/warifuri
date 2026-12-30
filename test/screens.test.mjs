@@ -241,6 +241,27 @@ test('the Mac\'s page: one Tailscale user, this host, and for the screen this or
   assert.equal(closed, 1);
 });
 
+test('the Mac\'s page: waits a while for a phone in another app, and then closes', async (t) => {
+  let away = 0;
+  const w = await openWindow({ url: URL_MAC, user: 'alex@example.com', until: () => Date.now() + 60_000, vncPort: await fakeVnc(t), backUrl: 'https://warifuri.example.org/desk/mac', onClose: () => {}, onAway: () => { away += 1; }, awayMs: 150, pingMs: 40 });
+  t.after(() => w.close());
+  const later = (ms) => new Promise((r) => setTimeout(r, ms));
+  await later(250);
+  assert.equal(away, 0, 'not before the phone came');
+  const first = await socket(w.port, { ...VIA, origin: URL_MAC });
+  await later(300);
+  assert.equal(away, 0, 'a page that answers stays');
+  first.ws.terminate();
+  await later(50);
+  const back = await socket(w.port, { ...VIA, origin: URL_MAC });
+  await later(300);
+  assert.equal(away, 0, 'back in time');
+  // Stopped by the phone: the connection is there, and nobody answers.
+  back.ws._socket.pause();
+  await later(500);
+  assert.equal(away, 1);
+});
+
 test('the Mac\'s page: named phones, and no other machine of the same user', async (t) => {
   const w = await openWindow({ url: URL_MAC, user: 'alex@example.com', phones: ['100.64.0.7'], account: 'alex', until: () => Date.now() + 60_000, vncPort: await fakeVnc(t), backUrl: 'https://warifuri.example.org/desk/mac', onClose: () => {} });
   t.after(() => w.close());

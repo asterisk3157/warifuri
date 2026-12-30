@@ -37,6 +37,10 @@ const MAX_MS = 10 * 60_000;
 const READY_MS = 15_000;
 const RETRY_MS = 10_000;
 const HOLD_MS = 2 * 60_000;
+// The phone stops the page while the person is in another app. The Mac's page then waits this
+// long for it: enough to look up a password or a code there, and not the whole ten minutes.
+const AWAY_MS = 2 * 60_000;
+const PING_MS = 10_000;
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8' };
 
 // The oldest macOS of each major that is taken: Screen Sharing let people in without a password
@@ -83,7 +87,7 @@ function canConnect(port) {
 // Tailscale user let in, phones: the addresses let in (none: all of that user's). account: the
 // Mac's user, written into the login. until(): when it ends (ms). onClose: 操作を返す was pressed.
 // scaleOf: how much smaller the picture goes out (mac-lighter.mjs).
-export async function openWindow({ url, user, phones = [], account = '', until, vncPort = 5900, backUrl, onClose, scaleOf = scaleOfMac, log = () => {} }) {
+export async function openWindow({ url, user, phones = [], account = '', until, vncPort = 5900, backUrl, onClose, onAway = () => {}, awayMs = AWAY_MS, pingMs = PING_MS, scaleOf = scaleOfMac, log = () => {} }) {
   let light = true; // off once it failed: the next connection takes the picture as it comes
   const own = new URL(url);
   const allowed = (req) =>
@@ -119,6 +123,18 @@ export async function openWindow({ url, user, phones = [], account = '', until, 
     return fs.readFile(file, (err, body) => (err ? say(res, 404, 'not found') : res.writeHead(200, { ...guard, 'Content-Type': TYPES[path.extname(file)], ...(name.startsWith('/novnc/') && { 'Cache-Control': 'private, max-age=86400' }) }).end(body)));
   });
   const sockets = new WebSocketServer({ noServer: true, perMessageDeflate: false, maxPayload: 1024 * 1024 });
+  // A page the phone stopped does not say that it is gone: it no longer answers.
+  let away = null;
+  let shut = false;
+  const beat = setInterval(() => {
+    for (const ws of sockets.clients) {
+      if (ws.quiet) ws.terminate();
+      else {
+        ws.quiet = true;
+        ws.ping();
+      }
+    }
+  }, pingMs);
   server.on('upgrade', (req, socket, head) => {
     socket.on('error', () => socket.destroy());
     if (req.url !== '/vnc' || !allowed(req) || req.headers.origin !== own.origin) {
@@ -126,6 +142,13 @@ export async function openWindow({ url, user, phones = [], account = '', until, 
       return;
     }
     sockets.handleUpgrade(req, socket, head, (ws) => {
+      clearTimeout(away);
+      ws.on('pong', () => { ws.quiet = false; });
+      ws.on('close', () => {
+        if (shut || sockets.clients.size > 0) return;
+        clearTimeout(away);
+        away = setTimeout(onAway, awayMs);
+      });
       const vnc = net.connect({ host: '127.0.0.1', port: vncPort });
       const end = () => {
         vnc.destroy();
@@ -164,6 +187,9 @@ export async function openWindow({ url, user, phones = [], account = '', until, 
   return {
     port: server.address().port,
     close: () => {
+      shut = true;
+      clearInterval(beat);
+      clearTimeout(away);
       for (const ws of sockets.clients) ws.terminate();
       server.closeAllConnections();
       server.close();
@@ -268,7 +294,7 @@ export async function runMacScreen({ server, key, url, user, phones = [], holdFi
       log(`could not bring ${app} to the front`);
     }
     try {
-      mine.window = await openWindow({ url, user, phones, account: os.userInfo().username, until: () => mine.until, vncPort, backUrl: `${base}/desk/mac`, onClose: () => close('pressed'), log, ...(io.scaleOf && { scaleOf: io.scaleOf }) });
+      mine.window = await openWindow({ url, user, phones, account: os.userInfo().username, until: () => mine.until, vncPort, backUrl: `${base}/desk/mac`, onClose: () => close('pressed'), onAway: () => close('the phone was away'), ...(io.awayMs && { awayMs: io.awayMs }), log, ...(io.scaleOf && { scaleOf: io.scaleOf }) });
       mine.serve = await startServe({ bin, httpsPort, port: mine.window.port });
       const { until } = await answer({ id, state: 'open' });
       // No longer wanted by the time it was open.
