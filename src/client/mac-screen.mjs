@@ -137,14 +137,21 @@ export async function openWindow({ url, user, phones = [], account = '', until, 
 // `tailscale serve` in the foreground: resolves to { stop, ended } once it says it is serving.
 export function startServe({ bin, httpsPort, port, readyMs = READY_MS }) {
   return new Promise((resolve, reject) => {
-    const child = spawn(bin, ['serve', `--https=${httpsPort}`, `http://127.0.0.1:${port}`], { stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(bin, ['serve', `--https=${httpsPort}`, `http://127.0.0.1:${port}`], { stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+    // The app's own `tailscale` is a shell script around the program: the whole group is ended, or
+    // the program stays, and holds the port against the next opening.
+    const stop = () => {
+      try {
+        process.kill(-child.pid, 'SIGTERM');
+      } catch { /* Already gone. */ }
+    };
     let ready = false;
     const ended = new Promise((done) => {
       child.on('close', done);
     });
     const fail = () => {
       clearTimeout(timer);
-      child.kill();
+      stop();
       if (!ready) reject(new Error('tailscale serve did not start'));
     };
     const timer = setTimeout(fail, readyMs);
@@ -153,7 +160,7 @@ export function startServe({ bin, httpsPort, port, readyMs = READY_MS }) {
       if (ready || !/https:\/\/[^\s/]+\.ts\.net/.test(String(data)) || /login\.tailscale\.com/.test(String(data))) return;
       ready = true;
       clearTimeout(timer);
-      resolve({ stop: () => child.kill(), ended });
+      resolve({ stop, ended });
     };
     child.stdout.on('data', look);
     child.stderr.on('data', look);
