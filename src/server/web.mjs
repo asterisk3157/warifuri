@@ -588,7 +588,9 @@ export function createWeb({
     '/web',
     (req, res, next) => {
       if (req.path.startsWith('/api/')) return next();
-      res.set({ 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-cache' });
+      // private: a cache in front (Cloudflare) that keeps the file would also tell the browser to
+      // use its own copy for hours, and a phone would show the old screens after an update.
+      res.set({ 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'private, no-cache' });
       return next();
     },
     express.static(assetsDir, { index: false, dotfiles: 'ignore', redirect: false }),
