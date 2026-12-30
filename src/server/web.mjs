@@ -528,7 +528,12 @@ export function createWeb({
         return;
       }
       guard(res, cameraCsp);
-      res.sendFile(path.join(assetsDir, 'app.html'));
+      // What /about says goes along, so that the menu is right from the first drawing on (which
+      // items there are depends on it). Only here, behind the login; /web/app.html has none.
+      const html = fs.readFileSync(path.join(assetsDir, 'app.html'), 'utf8');
+      const about = await aboutOf(req).catch(() => null);
+      const data = about ? `<script type="application/json" id="wf-about">${JSON.stringify(about).replace(/</g, '\\u003c')}</script>\n` : '';
+      res.type('html').send(html.replace('</head>', () => `${data}</head>`));
     });
   }
 
@@ -588,7 +593,9 @@ export function createWeb({
     '/web',
     (req, res, next) => {
       if (req.path.startsWith('/api/')) return next();
-      res.set({ 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-cache' });
+      // private: a cache in front (Cloudflare) that keeps the file would also tell the browser to
+      // use its own copy for hours, and a phone would show the old screens after an update.
+      res.set({ 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'private, no-cache' });
       return next();
     },
     express.static(assetsDir, { index: false, dotfiles: 'ignore', redirect: false }),
@@ -619,24 +626,23 @@ export function createWeb({
     }
   });
 
-  api.get('/about', async (req, res) => {
-    res.json({
-      now: nowIso(), mode, place: publicUrl ? 'server' : 'local', label: serverLabel, url: origin(req), mcp_url: mcpUrl(req), machine: machineInfo(),
-      // For the badge on 秘書: what the secretary said or asked that the person has not seen.
-      secretary_unread: ledger.secretaryUnread(),
-      // For the badge on 確認: what an AI finished and the person has not looked at.
-      checks_open: ledger.checkCounts().open,
-      // The AI outside that is the secretary, or null: the screens then send the person to it, and
-      // 確認 is in the menu only while something there can be decided nowhere else.
-      secretary_outside: outside?.device ?? null,
-      gates_open: ledger.listChecks().filter((c) => GATES.includes(c.kind)).length,
-      // Whether カメラ is in the menu.
-      cameras: cameras.length > 0,
-      // Whether デスク is in the menu (its window is set).
-      desk: deskWindow,
-      screens: await deskScreens(),
-    });
+  const aboutOf = async (req) => ({
+    now: nowIso(), mode, place: publicUrl ? 'server' : 'local', label: serverLabel, url: origin(req), mcp_url: mcpUrl(req), machine: machineInfo(),
+    // For the badge on 秘書: what the secretary said or asked that the person has not seen.
+    secretary_unread: ledger.secretaryUnread(),
+    // For the badge on 確認: what an AI finished and the person has not looked at.
+    checks_open: ledger.checkCounts().open,
+    // The AI outside that is the secretary, or null: the screens then send the person to it, and
+    // 確認 is in the menu only while something there can be decided nowhere else.
+    secretary_outside: outside?.device ?? null,
+    gates_open: ledger.listChecks().filter((c) => GATES.includes(c.kind)).length,
+    // Whether カメラ is in the menu.
+    cameras: cameras.length > 0,
+    // Whether デスク is in the menu (its window is set).
+    desk: deskWindow,
+    screens: await deskScreens(),
   });
+  api.get('/about', async (req, res) => res.json(await aboutOf(req)));
 
   // デスク as its page draws it: each screen, and with the Mac whether its picture can be opened
   // and is open (its address only then), with Linux who holds the controls (or null: no window).

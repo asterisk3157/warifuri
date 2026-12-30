@@ -27,7 +27,15 @@ const nav = document.getElementById('wf-nav');
 const main = document.getElementById('wf-main');
 const layer = document.getElementById('wf-layer');
 
-const state = { about: null, data: null, lastOk: null, offline: false, login: false, first: true };
+// What the server wrote into the page (web.mjs), or null: then it comes with the first reading.
+function firstAbout() {
+  try {
+    return JSON.parse(document.getElementById('wf-about').textContent);
+  } catch {
+    return null;
+  }
+}
+const state = { about: firstAbout(), data: null, lastOk: null, offline: false, login: false, first: true };
 
 try {
   if (NAME !== 'settings') sessionStorage.setItem('wf.back', `/${NAME}`);
@@ -174,7 +182,7 @@ async function refresh() {
     Object.assign(state, { about, data, lastOk: new Date(), offline: false, login: false });
   } catch (err) {
     if (err instanceof HttpError && err.status === 401) state.login = true;
-    else if (err instanceof HttpError && state.about) {
+    else if (err instanceof HttpError && state.lastOk) {
       // The server answered but refused this read: keep the last screen.
     } else state.offline = true;
   }

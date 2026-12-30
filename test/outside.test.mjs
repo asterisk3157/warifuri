@@ -208,11 +208,11 @@ test('the role: a device that is there, live and with no scope; the settings are
   ledger.close();
 });
 
-async function served(t) {
+async function served(t, extra = {}) {
   const { ledger, outside } = setUp();
   const keys = Object.fromEntries(['ai', 'laptop'].map((n) => [n, ledger.issueKey(n, { actor: 'cli' }).key]));
   const home = fs.mkdtempSync(path.join(tmp, 'served-'));
-  const server = createServer({ ledger, home, secretaryDevice: 'ai', outside, chat: { on: false, status: () => ({ on: false, replying: false, waiting: 0 }) } });
+  const server = createServer({ ledger, home, secretaryDevice: 'ai', outside, chat: { on: false, status: () => ({ on: false, replying: false, waiting: 0 }) }, ...extra });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${server.address().port}`;
   t.after(async () => {
@@ -242,7 +242,7 @@ test('over MCP: the AI outside books and answers; others ask, and are settled at
   const laptop = await client('laptop');
   const tools = (await ai.c.listTools()).tools.map((x) => x.name);
   assert.ok(tools.includes('answer_proposal') && tools.includes('sort_inbox'));
-  for (const gone of ['ask', 'reply_options', 'show_calendar', 'desk']) assert.ok(!tools.includes(gone), gone);
+  for (const gone of ['ask', 'reply_options', 'show_calendar']) assert.ok(!tools.includes(gone), gone);
   const board = await laptop.call('board');
   assert.deepEqual([board.secretary, board.secretary_device], ['on', 'ai']);
   assert.deepEqual(await (await fetch(`${base}/api/secretary`, { headers: { Authorization: `Bearer ${keys.laptop}` } })).json(), { secretary: 'on' });
@@ -290,4 +290,50 @@ test('the two gates stay on the Web screen; every other check is told by the AI 
   assert.equal(out.autonomy.outside, 'ai');
   // The AI outside is still among the devices on the screen.
   assert.ok(out.devices.some((d) => d.name === 'ai'));
+});
+
+test('over MCP: the AI outside hands the desk an errand, and comes back for one that takes long', async (t) => {
+  // The parts of createDesk the tool uses; the worker itself is tested in desk.test.mjs.
+  const asked = [];
+  let end = null;
+  const desk = {
+    tool: true, window: false, relay: null, read: async () => ({ holder: 'none', task: null, last: null }), use: () => ({ working: false, recent: false }),
+    start: (e) => asked.push(e) && 'errand_1',
+    wait: async (id) => (id === 'errand_1' ? end ?? { result: 'running', message: '作業役が動いています', id } : null),
+  };
+  const { client } = await served(t, { desk });
+  const ai = await client('ai');
+  const said = await ai.call('desk', { task: '図書館の開館時間を調べる', minutes: 10 });
+  assert.deepEqual(said, { result: 'running', message: '作業役が動いています', errand: 'errand_1' });
+  assert.deepEqual(asked, [{ task: '図書館の開館時間を調べる', minutes: 10, by: 'secretary' }]);
+  end = { result: 'done', message: '終わりました', id: 'd_1', report: '9時から', summary: '9時から' };
+  assert.deepEqual(await ai.call('desk', { errand: 'errand_1' }), { result: 'done', message: '終わりました', id: 'd_1', report: '9時から', summary: '9時から' });
+  assert.equal(asked.length, 1, 'coming back starts nothing');
+  assert.ok((await ai.call('desk', { errand: 'errand_2' })).error);
+  assert.ok((await ai.call('desk', {})).error);
+  assert.ok((await ai.call('desk', { task: 'x', errand: 'errand_1' })).error);
+  assert.ok((await (await client('laptop')).call('desk', { task: 'x' })).error, 'the secretary\'s only');
+  assert.equal(asked.length, 1);
+});
+
+test('the page says from the start who the secretary is, so that the menu does not change under the finger', async (t) => {
+  const { base } = await served(t);
+  const page = await (await fetch(`${base}/tasks`)).text();
+  const first = JSON.parse(page.match(/<script type="application\/json" id="wf-about">(.*?)<\/script>/s)[1]);
+  const read = await (await fetch(`${base}/web/api/about`)).json();
+  assert.equal(first.secretary_outside, 'ai');
+  assert.deepEqual({ ...first, now: null }, { ...read, now: null });
+  // Behind the login only: not for a visitor from elsewhere, nor in the public file.
+  const outside = await fetch(`${base}/tasks`, { headers: { 'X-Forwarded-For': '203.0.113.9' } });
+  assert.equal(outside.status, 401);
+  assert.doesNotMatch(await outside.text(), /wf-about/);
+  assert.doesNotMatch(await (await fetch(`${base}/web/app.html`)).text(), /wf-about/);
+});
+
+test('what the page carries cannot end its script element', async (t) => {
+  const { outside } = setUp();
+  const { base } = await served(t, { outside: { ...outside, device: '</script><b>x' } });
+  const page = await (await fetch(`${base}/tasks`)).text();
+  assert.doesNotMatch(page, /<b>x/);
+  assert.equal(JSON.parse(page.match(/id="wf-about">(.*?)<\/script>/s)[1]).secretary_outside, '</script><b>x');
 });

@@ -305,3 +305,30 @@ test('deskUse: working during an errand or in the person\'s hands, recent for a 
   await returnControl(io);
   assert.deepEqual(await use(), { working: false, recent: false });
 });
+
+test('an errand asked with start goes on without whoever asked, and stops when the person takes over', async () => {
+  const dir = scratch();
+  const io1 = io(dir);
+  const desk = createDesk({ home: dir, env: { WARIFURI_DESK_MCP: 'http://localhost:8932/mcp' }, io: { ...io1 } });
+  const quick = desk.start({ task: '調べる', by: 'secretary' });
+  let out = await desk.wait(quick, 20_000);
+  assert.equal(out.result, 'done');
+  assert.deepEqual(await desk.wait(quick, 10), out, 'kept for a while');
+  assert.equal(await desk.wait('errand_none', 10), null);
+  process.env.FAKE_CLAUDE = 'slow';
+  try {
+    const slow = desk.start({ task: '調べる', by: 'secretary' });
+    out = await desk.wait(slow, 300);
+    assert.deepEqual([out.result, out.id], ['running', slow]);
+    const gone = new AbortController();
+    setTimeout(() => gone.abort(), 50);
+    assert.equal((await desk.wait(slow, 20_000, gone.signal)).result, 'running', 'whoever waited went away');
+    for (let i = 0; i < 100 && !(await desk.read()).task; i += 1) await new Promise((r) => setTimeout(r, 50));
+    assert.equal((await desk.wait(desk.start({ task: 'もう1つ', by: 'secretary' }), 5000)).result, 'refused-busy');
+    await desk.take();
+    assert.equal((await desk.wait(slow, 20_000)).result, 'owner');
+  } finally {
+    delete process.env.FAKE_CLAUDE;
+    desk.stop();
+  }
+});

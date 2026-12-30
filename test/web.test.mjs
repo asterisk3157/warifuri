@@ -390,7 +390,9 @@ test('beyond this machine: a one-time login URL gives an HttpOnly, SameSite=Stri
   assert.equal((await get(base, '/secretary')).status, 401);
   assert.equal((await get(base, '/web/api/secretary')).status, 401);
   // Static code is not data; it is served to anyone.
-  assert.equal((await get(base, '/web/app.js')).status, 200);
+  const js = await get(base, '/web/app.js');
+  assert.equal(js.status, 200);
+  assert.equal(js.headers.get('cache-control'), 'private, no-cache', 'no cache in front may keep it');
   // Keys and tokens are not taken, as a cookie or a bearer.
   for (const s of secrets) {
     assert.equal((await get(base, '/web/api/tasks', { Cookie: `warifuri_web=${s}` })).status, 401);
