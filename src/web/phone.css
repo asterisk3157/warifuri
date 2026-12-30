@@ -10,6 +10,10 @@
 
 @media (max-width: 760px), (orientation: landscape) and (max-height: 500px) {
   :root { --top: env(safe-area-inset-top, 0px); --foot: env(safe-area-inset-bottom, 0px); --left: env(safe-area-inset-left, 0px); --right: env(safe-area-inset-right, 0px); --gap: 16px; --edge: max(var(--foot) - 8px, 12px); --under: calc(var(--edge) + 76px); --float: 0 0 0 1px var(--hair), 0 4px 14px rgba(0,0,0,.1); }
+  /* The movements (motion.js reads them too): change a length or a curve here. --e-in starts fast
+     and comes to rest slowly, for what comes; --e-out, for what leaves. --t-press is the way back
+     of a button let go. */
+  :root { --e-in: cubic-bezier(.16,1,.3,1); --e-out: cubic-bezier(.4,0,1,1); --e-fade: ease-out; --t-tab: 400ms; --t-screen: 340ms; --t-screen-fade: 220ms; --t-sheet: 450ms; --t-sheet-out: 280ms; --t-dialog: 310ms; --t-dialog-out: 220ms; --t-press: 280ms; }
   .wf-kb { --under: 16px; }
   html, body { height: 100%; overflow: hidden; overscroll-behavior: none; -webkit-text-size-adjust: 100%; }
   input, textarea, select { font-size: 16px !important; }
@@ -20,10 +24,12 @@
   #wf-main { order: 1; flex: 1 1 0; min-height: 0; height: auto; padding: var(--top) var(--right) 0 var(--left); }
   .wf-dots { display: none; }
   a, button { transition: none; }
+  .wf-tabs > .wf-nav-item, .wf-round, .wf-btn, .wf-btn-line, .wf-btn-primary { transition: scale var(--t-press) var(--e-in); }
+  :is(.wf-tabs > .wf-nav-item, .wf-round, .wf-btn, .wf-btn-line, .wf-btn-primary):not(:disabled):active { scale: .94; transition: scale 70ms ease-out; }
   .wf-bar-grow, nav a:hover .wf-check, nav a:hover .wf-led1, nav a:hover .wf-led2 { animation: none; }
   #wf-nav { position: absolute; z-index: 10; left: calc(12px + var(--left)); right: calc(12px + var(--right)); bottom: var(--edge); display: flex; flex-direction: row; justify-content: space-between; align-items: center; gap: 10px; padding: 0; border: 0; background: none; backdrop-filter: none; -webkit-backdrop-filter: none; overflow: visible; pointer-events: none; }
   #wf-nav > * { pointer-events: auto; }
-  .wf-tabs { position: relative; flex: none; width: calc(72px + var(--n) * 48px); display: flex; box-sizing: border-box; height: 60px; padding: 4px; border-radius: 30px; background: var(--surface); box-shadow: var(--float); }
+  .wf-tabs { position: relative; flex: none; width: calc(72px + var(--n) * 48px); display: flex; box-sizing: border-box; height: 60px; padding: 4px; border-radius: 30px; background: var(--surface); box-shadow: var(--float); overflow: hidden; }
   .wf-tabs > .wf-nav-item { position: relative; flex: 0 0 48px; min-width: 0; box-sizing: border-box; justify-content: center; gap: 6px; padding: 0; border-radius: 26px; background: none; color: var(--sub); font-size: 13px; line-height: 1.3; white-space: nowrap; }
   .wf-tabs > .wf-nav-item[aria-current="page"] { flex-basis: 112px; color: var(--accent); }
   .wf-tabs-none > .wf-nav-item { flex: 1 1 0; }
@@ -64,8 +70,14 @@
   /* Sheets from the bottom: a booking, a task. */
   @keyframes wf-sheet-up { from { transform: translateY(100%); } to { transform: none; } }
   .wf-sheet, .wf-tk-panel { position: fixed; z-index: 41; top: auto; left: 0; right: 0; bottom: 0; width: auto; max-width: 640px; max-height: calc(100% - var(--top) - 40px); margin: 0 auto; box-sizing: border-box; overflow-y: auto; overscroll-behavior: contain; background: var(--surface); border-radius: 18px 18px 0 0; box-shadow: 0 -8px 32px rgba(0,0,0,.18); padding: 0 calc(16px + var(--right)) calc(24px + var(--foot)) calc(16px + var(--left)); }
-  .wf-sheet-in, .wf-tk-panel-in { animation: wf-sheet-up .2s cubic-bezier(.2,.8,.2,1); }
-  .wf-tk-panel-out { animation: wf-sheet-up .17s ease-in reverse both; }
+  .wf-sheet-in, .wf-tk-panel-in { animation: wf-sheet-up var(--t-sheet) var(--e-in); }
+  .wf-tk-veil-in { animation: wf-fade var(--t-sheet-out) var(--e-fade); }
+  @keyframes wf-dialog-in { from { transform: scale(.95); } to { transform: none; } }
+  .wf-backdrop { animation: wf-fade var(--t-screen-fade) var(--e-fade); }
+  .wf-dialog { animation: wf-dialog-in var(--t-dialog) var(--e-in); }
+  /* Moved to the end of the page as it closes, where what it came in with would start over. */
+  .wf-leaving { pointer-events: none; }
+  .wf-leaving, .wf-leaving * { animation: none; }
   .wf-tk-panel-bar { padding: 8px 0 4px; }
   .wf-tk-dt-title { font-size: 21px; }
   .wf-tk-link { min-height: 36px; align-items: center; }
@@ -321,3 +333,6 @@
   .wf-desk-large .wf-desk-info { top: 0; left: auto; width: calc(var(--bar) + var(--right)); height: auto; padding: 12px calc(12px + var(--right)) 12px 12px; justify-content: center; }
   .wf-cal-day .wf-strip { flex: 0 0 300px; align-self: flex-start; }
 }
+
+/* Less motion asked for: what is pressed keeps its size too. */
+@media (prefers-reduced-motion: reduce) { a, button { scale: none !important; } }

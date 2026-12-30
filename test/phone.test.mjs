@@ -43,9 +43,24 @@ test('the screens that change places without a load name no fixed path of their 
   for (const name of swift) assert.doesNotMatch(read(`pages/${name}.js`), /^const \w+ = location\./m, name);
 });
 
-test('a tab without its name in sight keeps it for a screen reader, and its mark keeps still when asked to', () => {
-  const css = read('phone.css');
+test('a tab without its name in sight keeps it for a screen reader', () => {
   // Clipped, not display: none, which would take the name from a screen reader too.
-  assert.match(css, /\.wf-tabs > \.wf-nav-item:not\(\[aria-current\]\) > span:not\(\[class\]\) \{ position: absolute;[^}]*clip-path: inset\(50%\)/);
-  assert.match(read('app.js'), /function slideMark[\s\S]*?prefers-reduced-motion: reduce[\s\S]*?return;[\s\S]*?\.animate\(/);
+  assert.match(read('phone.css'), /\.wf-tabs > \.wf-nav-item:not\(\[aria-current\]\) > span:not\(\[class\]\) \{ position: absolute;[^}]*clip-path: inset\(50%\)/);
+});
+
+test('the lengths and curves of the movements are written once, in phone.css', () => {
+  const css = read('phone.css');
+  const js = read('motion.js');
+  const used = new Set([...js.matchAll(/'(--[te]-[a-z-]+)'/g), ...css.matchAll(/var\((--[te]-[a-z-]+)\)/g)].map((m) => m[1]));
+  assert.ok(used.size >= 8);
+  for (const name of used) assert.equal(css.split(`${name}: `).length - 1, 1, name);
+  assert.doesNotMatch(js, /cubic-bezier|\d+ ?ms|duration: \d/);
+});
+
+test('nothing moves when the device asks for less motion', () => {
+  assert.match(read('app.css'), /prefers-reduced-motion: reduce\) \{ \*, \*::before, \*::after \{ animation: none !important; transition: none !important; \} \}/);
+  const js = read('motion.js');
+  assert.match(js, /prefers-reduced-motion: reduce/);
+  for (const fn of ['bringScreen', 'sendOff']) assert.match(js, new RegExp(`function ${fn}\\([^)]*\\) \\{[^}]*?!moves\\(\\)\\) return;`), fn);
+  assert.match(read('app.js'), /small && moves\(\) \? seats/);
 });

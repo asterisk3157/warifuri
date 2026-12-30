@@ -4,6 +4,7 @@
 // change it with the network tool.
 
 import { h, s, hhmm, md, phone, askCard } from '../ui.js';
+import { sendSheet } from '../motion.js';
 import { layoutNetwork, networkStates, notDrawn } from '../netmap.js';
 import { netIcon } from '../net-icons.js';
 
@@ -43,6 +44,7 @@ function pick(id, ctx) {
   if (!same && phone()) document.querySelector('[data-key="net-close"]')?.focus({ preventScroll: true });
 }
 function unpick(ctx) {
+  if (phone()) sendSheet();
   view.sel = null;
   ctx.rerender();
   document.querySelector(`[data-key="${CSS.escape(view.opener ?? '')}"]`)?.focus({ preventScroll: true });
