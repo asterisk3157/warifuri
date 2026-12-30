@@ -239,6 +239,20 @@ test('the Mac\'s page: one Tailscale user, this host, and for the screen this or
   assert.equal(closed, 1);
 });
 
+test('the Mac\'s page: named phones, and no other machine of the same user', async (t) => {
+  const w = await openWindow({ url: URL_MAC, user: 'alex@example.com', phones: ['100.64.0.7'], account: 'alex', until: () => Date.now() + 60_000, vncPort: await fakeVnc(t), backUrl: 'https://warifuri.example.org/desk/mac', onClose: () => {} });
+  t.after(() => w.close());
+  const phone = { ...VIA, 'x-forwarded-for': '100.64.0.7' };
+  assert.equal((await ask(w.port, '/')).status, 403);
+  assert.equal((await ask(w.port, '/', { headers: { ...VIA, 'x-forwarded-for': '100.64.0.8' } })).status, 403);
+  assert.equal(await socket(w.port, { ...VIA, origin: URL_MAC }), null);
+  assert.equal((await ask(w.port, '/touch.js', { headers: phone })).status, 200);
+  assert.equal(JSON.parse((await ask(w.port, '/state', { headers: phone })).body).account, 'alex');
+  const s = await socket(w.port, { ...phone, origin: URL_MAC });
+  assert.equal(s.first, 'RFB 003.889\n');
+  s.ws.terminate();
+});
+
 // A stand-in for the tailscale command: says what it serves, and stays.
 const fakeTailscale = (dir, says = 'https://mac.example.ts.net:8443') => {
   const file = path.join(dir, 'tailscale');
@@ -285,6 +299,13 @@ test('the helper: opens when the person asks, closes when they are done, and not
   assert.equal(heldNow(), true, 'closed, but not 終わった');
   await s.web('/desk/finish', { screen: 'mac' });
   await until(() => !heldNow());
+  // 操作を返す on the Mac's page is told apart from an end by itself.
+  fs.rmSync(path.join(dir, 'args'));
+  await s.web('/desk/mac', { action: 'open' });
+  await until(async () => (await mac()).state === 'open');
+  const next = Number(fs.readFileSync(path.join(dir, 'args'), 'utf8').trim().split(':').at(-1));
+  await ask(next, '/close', { method: 'POST', headers: { ...VIA, origin: URL_MAC } });
+  await until(async () => (await mac()).why === 'returned');
   stop.abort();
   await run;
 });
@@ -355,13 +376,16 @@ test('warifuri mac-screen starts, and waits at the server', async (t) => {
 
 test('the hook keeps the tools off the screen while the person is at it, and only then', async () => {
   const holdFile = path.join(scratch(), 'screen-hold.json');
-  const hook = (tool, now = Date.now()) => decideScreen({ session_id: 's1', hook_event_name: 'PreToolUse', tool_name: tool }, { holdFile }, { now, platform: 'darwin' });
+  const hook = (tool, now = Date.now(), command) => decideScreen({ session_id: 's1', hook_event_name: 'PreToolUse', tool_name: tool, tool_input: { command } }, { holdFile }, { now, platform: 'darwin' });
   const shot = 'mcp__computer-use__screenshot';
   assert.equal(await hook(shot), null);
   fs.writeFileSync(holdFile, JSON.stringify({ until: Date.now() + 60_000 }));
   assert.equal(JSON.parse(await hook(shot)).hookSpecificOutput.permissionDecision, 'deny');
   assert.ok(await hook('mcp__claude-in-chrome__read_page'));
+  assert.ok(await hook('mcp__macworkspace__see'));
   assert.equal(await hook('Edit'), null);
+  assert.equal(await hook('Bash', Date.now(), 'npm test'), null);
+  assert.ok(await hook('Bash', Date.now(), 'cd /tmp && screencapture -x a.png'));
   assert.equal(await hook(shot, Date.now() + 61_000), null, 'it lapses when the helper is gone');
   fs.writeFileSync(holdFile, '{');
   assert.ok(await hook(shot), 'one that cannot be read holds');

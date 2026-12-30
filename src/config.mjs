@@ -11,6 +11,7 @@
 // Reading never changes process.env.
 
 import fs from 'node:fs';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { parseEnv } from 'node:util';
@@ -393,6 +394,12 @@ export const SETTINGS = [
     name: 'WARIFURI_SCREEN_MAC_USER',
     about: 'Mac の画面を開ける Tailscale のユーザー(ログイン名)。ほかのユーザーには、ページも画面も出さない',
     commands: ['mac-screen'],
+  },
+  {
+    name: 'WARIFURI_SCREEN_MAC_PHONE',
+    about: 'Mac の画面を開ける機器の、Tailscale のアドレス。カンマで区切って並べる。なければ、WARIFURI_SCREEN_MAC_USER のすべての機器から開ける',
+    commands: ['mac-screen'],
+    check: (v) => (v.split(',').every((a) => net.isIP(a.trim())) ? null : 'must be IP addresses, separated by commas'),
   },
   {
     name: 'WARIFURI_DESK_OWNER_AUTH',

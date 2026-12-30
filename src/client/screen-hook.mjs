@@ -10,7 +10,8 @@
 // Before such a tool runs (PreToolUse) it is refused while the person is at the screen: the
 // helper (src/client/mac-screen.mjs) keeps a small file for that time, so no picture is taken and
 // no page is read while they type a password. It holds for the tools of SCREEN_MATCHER in Claude
-// Code on this Mac, and for nothing else.
+// Code on this Mac, for shell commands that take the screen or press on it (SHELL), and for
+// nothing else.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -18,8 +19,11 @@ import { TIMEOUT_MS, denyOutput } from './gate.mjs';
 
 export const SCREEN_HOLD_FILE = 'screen-hold.json';
 export const SCREEN_STATE_FILE = 'screen-hook.json';
-export const SCREEN_MATCHER = 'mcp__(claude-in-chrome|computer-use)__.*';
+export const SCREEN_MATCHER = 'mcp__(claude-in-chrome|computer-use|macworkspace)__.*';
 const TOOL = new RegExp(`^${SCREEN_MATCHER}$`);
+// Best effort: a script that does it by another name is not seen.
+const SHELL = /(^|[^\w-])(screencapture|osascript|cliclick)([^\w-]|$)/;
+const atScreen = (payload) => TOOL.test(String(payload.tool_name)) || (payload.tool_name === 'Bash' && SHELL.test(String(payload.tool_input?.command)));
 const EVERY_MS = 60_000;
 const KEEP_MS = 24 * 3600_000;
 
@@ -57,7 +61,7 @@ export function isHeld(file, now) {
 
 export async function decideScreen(payload, { url, key, screenFile, holdFile }, { fetchImpl = fetch, timeoutMs = TIMEOUT_MS, now = Date.now(), platform = process.platform } = {}) {
   if (platform !== 'darwin') return null;
-  if (payload?.hook_event_name === 'PreToolUse') return holdFile && TOOL.test(String(payload.tool_name)) && isHeld(holdFile, now) ? denyOutput(HELD) : null;
+  if (payload?.hook_event_name === 'PreToolUse') return holdFile && atScreen(payload) && isHeld(holdFile, now) ? denyOutput(HELD) : null;
   if (!url || !key || !screenFile) return null;
   let kept = {};
   try {

@@ -1019,7 +1019,7 @@ async function runMac(args) {
   const stopping = new AbortController();
   for (const s of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(s, () => stopping.abort());
   await runMacScreen(
-    { server: v.WARIFURI_SERVER_URL, key, url: v.WARIFURI_SCREEN_MAC_URL, user: v.WARIFURI_SCREEN_MAC_USER, holdFile: path.join(cfg.home, SCREEN_HOLD_FILE) },
+    { server: v.WARIFURI_SERVER_URL, key, url: v.WARIFURI_SCREEN_MAC_URL, user: v.WARIFURI_SCREEN_MAC_USER, phones: (v.WARIFURI_SCREEN_MAC_PHONE ?? '').split(',').map((a) => a.trim()).filter(Boolean), holdFile: path.join(cfg.home, SCREEN_HOLD_FILE) },
     { signal: stopping.signal, log: (line) => process.stdout.write(`${new Date().toISOString()} warifuri mac-screen: ${line}\n`) },
   );
   return 0;
