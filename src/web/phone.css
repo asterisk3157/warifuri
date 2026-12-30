@@ -21,6 +21,9 @@
   #wf-nav > .wf-tab > svg { width: 25px; height: 25px; }
   #wf-nav > .wf-tab[aria-current="page"] { color: var(--accent); font-weight: 600; }
   #wf-nav .wf-nav-badge { position: absolute; top: 3px; left: calc(50% + 5px); margin: 0; }
+  #wf-nav .wf-nav-live { position: absolute; top: 6px; left: calc(50% + 11px); margin: 0; }
+  /* Six tabs: the longest name still fits a narrow phone. */
+  #wf-nav:has(> .wf-tab:nth-last-child(1 of .wf-tab):nth-child(n + 6 of .wf-tab)) > .wf-tab { font-size: 11px; }
   .wf-kb #wf-nav { display: none; }
 
   /* The head of a screen, and what holds it. */
@@ -235,6 +238,16 @@
   .wf-cam-big { width: 100%; }
   .wf-desk-info { padding: 14px; }
   .wf-desk-act { flex: 1 1 100%; }
+  .wf-desk-act button { flex: 1 1 0; white-space: nowrap; }
+  .wf-desk-size { display: block; }
+  .wf-desk-hint { flex: 1 1 100%; }
+  .wf-desk-hint:empty { display: none; }
+  /* 大きく表示: over the tabs too. Upright, the screen lies on its side, as large as fits over
+     the buttons; its width is the phone's height. */
+  .wf-desk-large { --bar: 68px; position: fixed; inset: 0; z-index: 45; border: 0; border-radius: 0; background: #000; }
+  .wf-desk-large .wf-desk-view { position: absolute; top: calc((100dvh - var(--bar) - var(--foot) + var(--top)) / 2); left: 50%; width: min(100dvh - var(--bar) - var(--foot) - var(--top), 160dvw); max-height: none; transform: translate(-50%, -50%) rotate(90deg); }
+  .wf-desk-large .wf-desk-info { position: absolute; left: 0; right: 0; bottom: 0; box-sizing: border-box; height: calc(var(--bar) + var(--foot)); padding: 12px 16px var(--foot); border: 0; background: var(--surface); }
+  .wf-desk-large .wf-desk-status, .wf-desk-large .wf-desk-hint:not([role="alert"]) { display: none; }
 
   /* 設定: the list, then the one pressed with the way back. */
   .wf-set-main { padding: 8px var(--gap) 20px; overscroll-behavior: contain; }
@@ -263,6 +276,16 @@
   .wf-kb #wf-main { padding-left: var(--left); padding-bottom: 0; }
   .wf-head { min-height: 40px; }
   .wf-cal-day { flex-direction: row; }
+  .wf-desk { flex-direction: row; }
+  .wf-desk-view { flex: none; width: min(100% - 190px, (100dvh - 84px) * 1.6); max-height: none; }
+  .wf-desk-info { flex: 1; min-width: 0; flex-direction: column; flex-wrap: nowrap; align-items: stretch; justify-content: flex-start; border-top: 0; }
+  .wf-desk-status, .wf-desk-act { flex: none; }
+  .wf-desk-act { flex-direction: column; align-items: stretch; }
+  .wf-desk-act button, .wf-desk-hint { flex: none; }
+  .wf-desk-line { flex-direction: column; gap: 0; }
+  .wf-desk-large { --bar: 132px; }
+  .wf-desk-large .wf-desk-view { top: 50%; left: calc((100dvw - var(--bar) - var(--right) + var(--left)) / 2); width: min(100dvw - var(--bar) - var(--left) - var(--right), 160dvh); transform: translate(-50%, -50%); }
+  .wf-desk-large .wf-desk-info { top: 0; left: auto; width: calc(var(--bar) + var(--right)); height: auto; padding: 12px calc(12px + var(--right)) 12px 12px; justify-content: center; }
   .wf-cal-day .wf-strip { flex: 0 0 300px; align-self: flex-start; }
   .wf-kn-fab { bottom: calc(var(--foot) + 16px); }
 }
