@@ -7,6 +7,9 @@
 //
 // The frame is made once and kept: the page is drawn every few seconds, and a frame put back
 // in the page would connect again.
+//
+// On a phone, 大きく表示 lays the screen over everything (on its side when the phone is upright),
+// with the buttons below or beside it. Only classes change, so the frame stays connected.
 
 import { h, skel, hhmm2 } from '../ui.js';
 
@@ -18,6 +21,7 @@ let frame = null;
 let frameFor = null; // who held the controls when the frame was loaded
 let busyPress = false;
 let pressError = '';
+let large = false; // 大きく表示, on a phone (phone.css)
 
 function view(holder) {
   if (!frame) {
@@ -52,7 +56,7 @@ function statusLines(d, now) {
 // in place on each reading, so that the frame is not put back in the page.
 function fillInfo(info, d, ctx) {
   // Made again only when something on it changed, so that the button keeps its focus.
-  const key = JSON.stringify([d.available, d.holder, d.task, d.last, busyPress, pressError, Math.floor(Date.now() / 60000)]);
+  const key = JSON.stringify([d.available, d.holder, d.task, d.last, busyPress, pressError, large, Math.floor(Date.now() / 60000)]);
   if (info.dataset.key === key) return;
   info.dataset.key = key;
   const owner = d.holder === 'owner';
@@ -79,7 +83,16 @@ function fillInfo(info, d, ctx) {
     busyPress = false;
     await ctx.refresh();
   };
-  info.replaceChildren(h('div', { class: 'wf-desk-status' }, ...statusLines(d, new Date())), h('div', { class: 'wf-desk-act' }, button, hint));
+  const size = d.available || large ? h('button', {
+    type: 'button', class: 'wf-btn-line wf-desk-size', data: { key: 'desk-size' }, text: large ? '閉じる' : '大きく表示',
+    onclick: () => {
+      large = !large;
+      info.parentElement.classList.toggle('wf-desk-large', large);
+      fillInfo(info, d, ctx);
+      info.querySelector('.wf-desk-size')?.focus();
+    },
+  }) : null;
+  info.replaceChildren(h('div', { class: 'wf-desk-status' }, ...statusLines(d, new Date())), h('div', { class: 'wf-desk-act' }, button, size, hint));
 }
 
 let latest = null;
@@ -99,7 +112,7 @@ function render(d, ctx) {
   fillInfo(info, d, ctx);
   shown = { sig: sig(d), info, ctx };
   return h('div', { class: 'wf-page-scroll', data: { scroll: 'desk' } }, ctx.head('デスク'), ctx.banner(),
-    h('section', { class: 'wf-surface wf-desk' }, box, info));
+    h('section', { class: ['wf-surface wf-desk', large && 'wf-desk-large'] }, box, info));
 }
 
 function skeleton(ctx) {
