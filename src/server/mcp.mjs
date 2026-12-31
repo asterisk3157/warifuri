@@ -803,7 +803,10 @@ function registerWriteTools(server, ledger, device, { write, writer, knowledge, 
         'front (the tab active in its window); front: chrome brings Chrome to the front when they open the Mac. needs_you ' +
         'also returns ask: wait for the person by it with screen_wait, and until that says finished take no picture of the ' +
         'screen, read nothing on it and touch nothing there, since they may be typing a password. Do not read password ' +
-        'fields afterwards either. ask as an argument: with needs_you to word yours anew, with working or done to take it back.',
+        'fields afterwards either. ask as an argument: with needs_you to word yours anew, with working or done to take it back. ' +
+        'What needs the administrator password of the Mac (moving an app that root owns, for one) goes, all of it at once, ' +
+        'through `warifuri mac-admin <plan.json>` on that Mac in the background instead: one password for the whole list, ' +
+        'and the command ends by itself when it is done (`warifuri mac-admin --help`).',
       { screen: z.enum(Object.keys(SCREENS)), state: z.enum(SIGNALS), text: z.string().optional(), front: z.enum(FRONTS).optional(), ask: z.string().optional() },
       async (args) => {
         const out = screens.tell({ ...args, by: device.name });
@@ -817,7 +820,9 @@ function registerWriteTools(server, ledger, device, { write, writer, knowledge, 
       'Wait until the person has done what you asked for with screen needs_you. Answers as soon as they press 終わった, or after ' +
         'about 25 seconds: { state }. waiting: call it again. finished: go on, and look for yourself whether it worked. ' +
         'dropped, lapsed or unknown: nobody will answer this ask any more. In Claude Code, instead of calling it again and again, ' +
-        'run `warifuri screen-wait <ask>` in the background: it ends when they press it.',
+        'run `warifuri screen-wait <ask>` in the background: it ends when they press it. The Mac may stay open on their phone ' +
+        'after that, and its screen stays off limits while the phone is connected: when a tool is refused for it, go on with ' +
+        'what needs no screen, and run `warifuri screen-wait` with no ask in the background: it ends when the screen is free.',
       { ask: z.string() },
       async ({ ask }) => result(await screens.waitAsk(ask)),
       readOnlyWait,
@@ -2163,10 +2168,18 @@ function apiRouter(ledger, limit, secretaryRuns = () => false, home = null, publ
     if (!gone.signal.aborted) res.json(out);
   };
   router.get('/screens/mac', (req, res) =>
-    answerLate(res, (off) => screens.ask(typeof req.query.have === 'string' && req.query.have !== '' ? req.query.have : null, req.query.hold === '1', off)));
+    answerLate(res, (off) => screens.ask(typeof req.query.have === 'string' && req.query.have !== '' ? req.query.have : null, req.query.hold === '1', off, typeof req.query.ask === 'string' ? req.query.ask : undefined)));
   router.get('/screens/wait', (req, res) => answerLate(res, (off) => screens.waitAsk(String(req.query.ask ?? ''), off)));
   router.post('/screens/mac', screenJson, (req, res) => {
     res.json(screens.answer(req.body ?? {}));
+  });
+  // warifuri mac-admin on that Mac: what it asks the person to approve, and that it is over.
+  router.post('/screens/mac/admin', screenJson, (req, res) => {
+    const out = screens.tell({ screen: 'mac', state: 'needs_you', text: req.body?.text, by: req.device, auto: true });
+    res.status(out.problems ? 409 : 200).json(out.problems ? out : { ask: out.ask, url: `${(publicUrl ?? '').replace(/\/+$/, '')}/desk/mac` });
+  });
+  router.post('/screens/mac/admin/end', screenJson, (req, res) => {
+    res.json(screens.endAuto(req.body ?? {}));
   });
   // The task this device holds in the place dir falls in (outside any place: the one it holds
   // with no place), and that place, each or null.

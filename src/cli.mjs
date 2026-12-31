@@ -60,7 +60,7 @@ import { decideStop, STATE_FILE as STOP_STATE_FILE } from './client/stop-hook.mj
 import { BIND_STATE_FILE } from './client/origin-bind.mjs';
 import * as origin from './client/origin.mjs';
 import { decideBrief, decideNews } from './client/brief-hook.mjs';
-import { decideScreen, SCREEN_STATE_FILE, SCREEN_HOLD_FILE } from './client/screen-hook.mjs';
+import { decideScreen, isHeld, SCREEN_STATE_FILE, SCREEN_HOLD_FILE } from './client/screen-hook.mjs';
 import { decideTools } from './secretary/tool-hook.mjs';
 import * as secretary from './secretary/secretary.mjs';
 import { createScheduler } from './secretary/scheduler.mjs';
@@ -111,7 +111,8 @@ const USAGE = [
   '       warifuri hook calendar [claude|codex]',
   '       warifuri hook screen',
   '       warifuri mac-screen',
-  '       warifuri screen-wait <ask>',
+  '       warifuri mac-admin <plan.json> [--now]',
+  '       warifuri screen-wait [<ask>]',
   '       warifuri origin run|check|status|on|off|plist',
   '       warifuri origin bind <task id> <conversation id> [--force]',
   '       warifuri secretary enable|disable',
@@ -178,6 +179,25 @@ const USAGE = [
   'google login, on the server machine, lets warifuri read your Google Calendar with your own',
   'OAuth client (WARIFURI_GOOGLE_CLIENT_ID and WARIFURI_GOOGLE_CLIENT_SECRET): it prints a URL',
   'to open and writes the token to secrets.env. serve then takes calendar changes in by itself.',
+].join('\n');
+
+const MAC_ADMIN_HELP = [
+  'usage: warifuri mac-admin <plan.json> [--now]',
+  '',
+  'Does what needs the administrator of this Mac, with one password for the whole list. Run it in',
+  'the background: it ends when the person has answered, and says what came of each line. The',
+  'window for the password comes up when they have the Mac on their phone (デスク); with --now, at',
+  'once, for a person at the Mac. Put everything into one plan, after the person agreed to all of it.',
+  '',
+  '{ "title": "アプリを戻す", "do": [',
+  '  { "move": "~/.Trash/Name.app", "to": "/Applications/Name.app" },',
+  '  { "delete": "~/.Trash/Other.app" },',
+  '  { "run": ["/usr/sbin/tool", "argument"] }',
+  '] }',
+  '',
+  'move never replaces what is there. delete takes what lies directly in the Trash, for good.',
+  'run takes a program of the system, no shell or script. They run in order and stop at the first',
+  'that fails. Never write a password into the plan.',
 ].join('\n');
 
 function usage(message) {
@@ -1019,19 +1039,55 @@ async function runMac(args) {
   const stopping = new AbortController();
   for (const s of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(s, () => stopping.abort());
   await runMacScreen(
-    { server: v.WARIFURI_SERVER_URL, key, url: v.WARIFURI_SCREEN_MAC_URL, user: v.WARIFURI_SCREEN_MAC_USER, phones: (v.WARIFURI_SCREEN_MAC_PHONE ?? '').split(',').map((a) => a.trim()).filter(Boolean), holdFile: path.join(cfg.home, SCREEN_HOLD_FILE) },
+    { server: v.WARIFURI_SERVER_URL, key, url: v.WARIFURI_SCREEN_MAC_URL, user: v.WARIFURI_SCREEN_MAC_USER, phones: (v.WARIFURI_SCREEN_MAC_PHONE ?? '').split(',').map((a) => a.trim()).filter(Boolean), holdFile: path.join(cfg.home, SCREEN_HOLD_FILE), home: cfg.home },
     { signal: stopping.signal, log: (line) => process.stdout.write(`${new Date().toISOString()} warifuri mac-screen: ${line}\n`) },
   );
   return 0;
 }
 
+// warifuri mac-admin <plan.json>: what needs this Mac's administrator, with one password for the
+// whole list (src/client/mac-admin.mjs). 0 when all of it was done. --now: the person is at the
+// Mac, so its window comes up at once.
+async function runAdmin(args) {
+  const { values, positionals } = parseArgs({ args, options: { ...flagOptions('mac-admin'), now: { type: 'boolean' }, help: { type: 'boolean', short: 'h' } }, allowPositionals: true });
+  if (values.help) {
+    process.stdout.write(`${MAC_ADMIN_HELP}\n`);
+    return 0;
+  }
+  const { now: atMac = false, ...flags } = values;
+  const cfg = loadConfig({ flags, command: 'mac-admin' });
+  if (cfg.problems.length) return usage(cfg.problems.join('; '));
+  if (positionals.length !== 1) return usage('mac-admin takes one plan');
+  const server = cfg.values.WARIFURI_SERVER_URL;
+  const key = readKey(cfg.values.WARIFURI_DEVICE_KEY_FILE);
+  if (!server || !key) return usage('mac-admin needs WARIFURI_SERVER_URL and WARIFURI_DEVICE_KEY_FILE');
+  if (process.platform !== 'darwin') return usage('mac-admin runs on a Mac only');
+  let plan;
+  try {
+    plan = JSON.parse(fs.readFileSync(positionals[0], 'utf8'));
+  } catch (err) {
+    return usage(`mac-admin cannot read ${positionals[0]}: ${err.message}`);
+  }
+  const { runMacAdmin } = await import('./client/mac-admin.mjs');
+  const stopping = new AbortController();
+  for (const s of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(s, () => stopping.abort());
+  const done = await runMacAdmin(plan, { server, key, home: cfg.home, atMac }, { signal: stopping.signal, say: (line) => process.stdout.write(`${line}\n`) });
+  return done ? 0 : 1;
+}
+
 // warifuri screen-wait <ask>: ends when the person presses 終わった for that ask of the screen
-// tool (0), or when nobody will any more (1). Run in the background, its end wakes the agent.
+// tool (0), or when nobody will any more (1). With no ask: ends when the person is no longer at
+// this Mac's screen. Run in the background, its end wakes the agent.
 async function runScreenWait(args) {
   const { values, positionals } = parseArgs({ args, options: flagOptions('screen-wait'), allowPositionals: true });
   const cfg = loadConfig({ flags: values, command: 'screen-wait' });
   if (cfg.problems.length) return usage(cfg.problems.join('; '));
-  if (positionals.length !== 1) return usage('screen-wait takes one ask');
+  if (positionals.length > 1) return usage('screen-wait takes one ask, or none');
+  if (!positionals.length) {
+    while (isHeld(path.join(cfg.home, SCREEN_HOLD_FILE), Date.now())) await new Promise((resolve) => setTimeout(resolve, 1000));
+    process.stdout.write('free\n');
+    return 0;
+  }
   const url = cfg.values.WARIFURI_SERVER_URL;
   const key = readKey(cfg.values.WARIFURI_DEVICE_KEY_FILE);
   if (!url || !key) return usage('screen-wait needs WARIFURI_SERVER_URL and WARIFURI_DEVICE_KEY_FILE');
@@ -1193,8 +1249,8 @@ function main(argv) {
     runHook(rest);
     return undefined;
   }
-  if (command === 'mac-screen' || command === 'screen-wait') {
-    (command === 'mac-screen' ? runMac(rest) : runScreenWait(rest)).then((code) => {
+  if (command === 'mac-screen' || command === 'screen-wait' || command === 'mac-admin') {
+    (command === 'mac-screen' ? runMac(rest) : command === 'mac-admin' ? runAdmin(rest) : runScreenWait(rest)).then((code) => {
       process.exitCode = code;
     });
     return undefined;

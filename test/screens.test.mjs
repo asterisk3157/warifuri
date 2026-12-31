@@ -107,7 +107,7 @@ test('the hold: from the wish to open until 終わった, and its agent cannot t
   assert.deepEqual([hold, front], [true, 'chrome']);
   s.answer({ id: want, state: 'open' });
   s.close();
-  assert.deepEqual(await s.ask(want, true), { want: null, hold: true, front: 'chrome' }, 'a password may still stand there');
+  assert.deepEqual(await s.ask(want, true), { want: null, hold: true, front: 'chrome', ask: { id: ask, text: 'ログインする', auto: false } }, 'a password may still stand there');
   assert.ok(s.tell({ screen: 'mac', state: 'done', ask }).problems);
   s.finish('mac');
   assert.equal((await s.ask(null, true)).hold, false);
@@ -116,6 +116,55 @@ test('the hold: from the wish to open until 終わった, and its agent cannot t
   assert.equal((await s.ask(null, false)).hold, true);
   s.close();
   assert.equal((await s.ask(null, true)).hold, false);
+});
+
+test('終わった leaves the screen open for the next ask, and what mac-admin asks ends by itself', async () => {
+  const s = createScreens({ macUrl: URL_MAC, macDevice: 'laptop', waitMs: 50 });
+  await s.ask(null, false);
+  const first = s.tell({ screen: 'mac', state: 'needs_you', text: '1つ目' }).ask;
+  s.open();
+  const { want: id } = await s.ask(null, false);
+  s.answer({ id, state: 'open' });
+  s.answer({ id, state: 'open', live: true });
+  // From the Mac's page, by its helper; not for a wish that is over.
+  s.answer({ id: 'other', state: 'done', ask: first });
+  s.answer({ id, state: 'done', ask: 'another' });
+  const older = createScreens({ macUrl: URL_MAC, macDevice: 'laptop', waitMs: 50 });
+  await older.ask(null, false);
+  older.tell({ screen: 'mac', state: 'needs_you', text: '1つ目' });
+  older.open();
+  const at = (await older.ask(null, false)).want;
+  older.answer({ id: at, state: 'open' });
+  older.finish('mac');
+  assert.equal((await older.ask(at, true)).hold, true, 'a helper that does not hold by itself');
+  assert.equal((await s.waitAsk(first)).state, 'waiting');
+  s.answer({ id, state: 'done', ask: first });
+  assert.equal((await s.waitAsk(first)).state, 'finished');
+  assert.equal(s.mac().state, 'open');
+  assert.equal((await s.ask(id, true)).hold, false, 'held by the helper alone, while a phone is connected');
+  // The next one, asked while the phone is there: the agent cannot take it back.
+  const second = s.tell({ screen: 'mac', state: 'needs_you', text: '2つ目' }).ask;
+  assert.equal((await s.ask(id, false, undefined, '')).ask.text, '2つ目');
+  assert.equal((await s.ask(id, false)).hold, true);
+  assert.ok(s.tell({ screen: 'mac', state: 'done', ask: second }).problems);
+  s.finish('mac');
+  // With the phone in another app, an ask holds once it is back.
+  s.answer({ id, state: 'open', live: false });
+  s.tell({ screen: 'mac', state: 'needs_you', text: '3つ目' });
+  assert.equal((await s.ask(id, false)).hold, false);
+  s.answer({ id, state: 'open', live: true });
+  assert.equal((await s.ask(id, false)).hold, true);
+  s.finish('mac');
+  // mac-admin: its own word ends it, and only its own.
+  const auto = s.tell({ screen: 'mac', state: 'needs_you', text: '管理者の操作', auto: true }).ask;
+  s.answer({ id, state: 'done', ask: auto });
+  assert.deepEqual([s.use('mac').auto, (await s.waitAsk(auto)).state], [true, 'waiting'], 'not 終わった');
+  assert.deepEqual(s.endAuto({ ask: second, done: true }), { ended: false });
+  assert.deepEqual(s.endAuto({ ask: auto, done: true }), { ended: true });
+  assert.equal((await s.waitAsk(auto)).state, 'finished');
+  const given = s.tell({ screen: 'mac', state: 'needs_you', text: '管理者の操作', auto: true }).ask;
+  s.finish('mac');
+  assert.equal((await s.waitAsk(given)).state, 'dropped', 'やめる');
 });
 
 async function start(t, extra = {}) {
@@ -347,6 +396,52 @@ test('the helper: opens when the person asks, closes when they are done, and not
   await run;
 });
 
+test('the helper: 終わった on its page keeps the screen open, and the hold lasts as long as a phone is there', { skip: process.platform === 'win32' }, async (t) => {
+  const s = await start(t);
+  const dir = scratch();
+  const stop = new AbortController();
+  const holdFile = path.join(dir, 'screen-hold.json');
+  const heldNow = () => isHeld(holdFile, Date.now());
+  const live = () => JSON.parse(fs.readFileSync(holdFile, 'utf8')).live;
+  const io = { front: () => {}, platform: 'darwin', version: () => '27.3.1', bin: fakeTailscale(dir), vncPort: await fakeVnc(t), retryMs: 50 };
+  const run = runMacScreen({ server: s.base, key: s.key, url: URL_MAC, user: 'alex@example.com', holdFile, home: dir }, { signal: stop.signal, io });
+  const mac = async () => (await (await s.web('/desk/screens')).json()).mac;
+  await until(async () => (await mac()).here);
+  const { ask: id } = (await s.tool(s.key, { screen: 'mac', state: 'needs_you', text: 'ログインする' })).structuredContent;
+  await s.web('/desk/mac', { action: 'open' });
+  await until(async () => (await mac()).state === 'open');
+  const port = Number(fs.readFileSync(path.join(dir, 'args'), 'utf8').trim().split(':').at(-1));
+  const post = (at, headers = { ...VIA, origin: URL_MAC }) => ask(port, at, { method: 'POST', headers });
+  const page = async () => JSON.parse((await ask(port, '/state')).body);
+  assert.ok((await page()).left_ms > 29 * 60_000);
+  await until(async () => (await page()).ask === 'ログインする');
+  await post('/live');
+  assert.equal(live(), false, 'nobody is connected');
+  const phone = await socket(port, { ...VIA, origin: URL_MAC });
+  assert.equal(live(), false, 'not past the login of the Mac');
+  await post('/live');
+  assert.equal(live(), true);
+  assert.equal((await post('/done', VIA)).status, 403);
+  assert.equal((await post('/done')).status, 204);
+  assert.deepEqual((await s.tool(s.key, { ask: id }, 'screen_wait')).structuredContent, { state: 'finished' });
+  await new Promise((r) => setTimeout(r, 200));
+  assert.deepEqual([(await mac()).state, heldNow(), (await page()).ask], ['open', true, null], 'done, open, and still held');
+  phone.ws.terminate();
+  await until(() => !heldNow());
+  assert.equal((await mac()).state, 'open');
+  const back = await socket(port, { ...VIA, origin: URL_MAC });
+  assert.equal(heldNow(), true, 'before anything of the picture passes');
+  // What mac-admin waits for is on the page, as long as that command runs.
+  fs.writeFileSync(path.join(dir, 'mac-admin.json'), JSON.stringify({ pid: process.pid, title: 'アプリを戻す', lines: ['a', 'b'] }));
+  assert.deepEqual((await page()).admin, { title: 'アプリを戻す', lines: ['a', 'b'] });
+  await post('/close');
+  await until(async () => (await mac()).why === 'returned');
+  await until(() => !heldNow());
+  back.ws.terminate();
+  stop.abort();
+  await run;
+});
+
 test('the helper closes by its own clock, though the server still wants it open', { skip: process.platform === 'win32' }, async (t) => {
   const s = await start(t);
   const stop = new AbortController();
@@ -442,6 +537,16 @@ test('warifuri screen-wait ends when the person presses 終わった', async (t)
   await s.web('/desk/finish', { screen: 'mac' });
   await until(() => run.code !== null, 15_000);
   assert.deepEqual([run.code, run.text.trim()], [0, 'finished']);
+  // With no ask: until the person is no longer at the screen.
+  const holdFile = path.join(home, 'screen-hold.json');
+  fs.writeFileSync(holdFile, JSON.stringify({ until: Date.now() + 60_000 }));
+  const free = command(['screen-wait'], env);
+  t.after(free.stop);
+  await new Promise((r) => setTimeout(r, 1200));
+  assert.equal(free.code, null, free.text);
+  fs.rmSync(holdFile);
+  await until(() => free.code !== null, 15_000);
+  assert.deepEqual([free.code, free.text.trim()], [0, 'free']);
   const none = command(['screen-wait', 'ask_none'], env);
   await until(() => none.code !== null, 15_000);
   assert.equal(none.code, 1);

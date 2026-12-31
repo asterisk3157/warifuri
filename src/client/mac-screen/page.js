@@ -33,7 +33,7 @@ function finish(text) {
   kept = sent = null;
   $('password').value = '';
   controls(false);
-  $('login').hidden = $('again').hidden = true;
+  $('login').hidden = $('again').hidden = $('ask').hidden = true;
   $('left').textContent = '';
   $('picture').replaceChildren();
   say(text);
@@ -67,6 +67,7 @@ function connect() {
     kept = sent ?? kept;
     sent = null;
     controls(true);
+    fetch('/live', { method: 'POST' }).catch(() => {});
     if (spot) {
       hands.back(spot);
       spot = null;
@@ -116,6 +117,7 @@ async function resume() {
   if (over || rfb || document.hidden) return;
   if (state) {
     end = Date.now() + state.left_ms;
+    showAsk(state);
     connect();
   } else if (Date.now() - since < TRY_MS) setTimeout(resume, 1000);
   else lost();
@@ -158,6 +160,54 @@ const hands = createHands({
   },
   key: (name) => rfb?.sendKey(KEYS[name] ?? keysym(name), null),
 });
+
+// ---- what an agent waits for ----
+
+// An ask has 終わった, and the screen stays open for the next one. What mac-admin asks shows its
+// list, and ends by itself once the password was typed into the Mac's own window.
+let asked = '{}'; // what is shown
+let hidden = null; // what the person closed
+function showAsk({ ask = null, admin = null }) {
+  const now = JSON.stringify({ ask, admin });
+  if (now === asked) return;
+  const was = JSON.parse(asked);
+  asked = now;
+  if (ask || admin) {
+    hidden = null;
+    $('what').textContent = admin ? `${admin.title}。Mac に出る画面にパスワードを入力すると、次の操作をまとめて行います` : ask;
+  } else if (was.admin) note('Claude に結果を伝えました');
+  else if ($('done').hidden === false) hidden = now; // taken back by the agent
+  $('list').replaceChildren(...(admin?.lines ?? []).map((line) => Object.assign(document.createElement('li'), { textContent: line })));
+  $('done').hidden = !ask || Boolean(admin);
+  $('hide').hidden = !$('done').hidden;
+  $('ask').hidden = hidden === now;
+}
+function note(text) {
+  $('what').textContent = text;
+  $('list').replaceChildren();
+  $('done').hidden = true;
+  $('hide').hidden = $('ask').hidden = false;
+}
+$('hide').addEventListener('click', () => {
+  hidden = asked;
+  $('ask').hidden = true;
+});
+$('done').addEventListener('click', async () => {
+  $('done').disabled = true;
+  const res = await fetch('/done', { method: 'POST' }).catch(() => null);
+  $('done').disabled = false;
+  if (!res?.ok) {
+    $('what').textContent = '伝えられませんでした。もう一度押してください';
+    return;
+  }
+  asked = JSON.stringify({ ask: null, admin: null });
+  note('Claude に伝えました。画面を使う作業は、操作を返すと始まります');
+});
+setInterval(async () => {
+  if (!live || document.hidden) return;
+  const state = await read().catch(() => null);
+  if (state && live) showAsk(state);
+}, 2000);
 
 // ---- the end ----
 
@@ -214,4 +264,5 @@ const state = await read();
 back = state.back;
 end = Date.now() + state.left_ms;
 $('user').value = state.account ?? '';
+showAsk(state);
 connect();

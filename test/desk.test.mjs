@@ -240,7 +240,7 @@ test('the Web screens: デスク, its state, the controls, and the window passed
   assert.deepEqual([state.available, state.holder, state.task], [true, 'none', null]);
   const screens = async (at = '/screens') => (await (await fetch(`${base}/web/api${at}`, { headers: { cookie } })).json()).screens;
   assert.equal((await fetch(`${base}/web/api/screens`)).status, 401);
-  assert.deepEqual(await screens(), [{ id: 'linux', name: 'Linux', working: false, ask: false, needs_you: false, recent: false, text: null, by: null, since: null }]);
+  assert.deepEqual(await screens(), [{ id: 'linux', name: 'Linux', working: false, ask: false, auto: false, needs_you: false, recent: false, text: null, by: null, since: null }]);
 
   const page = await fetch(`${base}/web/desk/vnc.html`, { headers: { cookie } });
   assert.equal(page.status, 200);
@@ -273,9 +273,9 @@ test('the Web screens: デスク, its state, the controls, and the window passed
   assert.equal((await screens())[0].working, false);
 });
 
-test('the Linux screen has the same parts, in the same order and words, as the Mac\'s', () => {
+test('the Linux screen has the same parts, in the same order and words, as the Mac\'s, but for what an agent asks there', () => {
   const read = (p) => fs.readFileSync(new URL(p, import.meta.url), 'utf8').replaceAll('\r\n', '\n'); // as git writes them on Windows
-  const body = (html) => html.slice(html.indexOf('<body>')).replace(/<form[\s\S]*?<\/iframe>\n/, '').replaceAll('Linux', 'Mac');
+  const body = (html) => html.slice(html.indexOf('<body>')).replace(/<form[\s\S]*?<\/iframe>\n/, '').replace(/<section id="ask"[\s\S]*?<\/section>\n/, '').replaceAll('Linux', 'Mac');
   assert.equal(body(read('../src/web/linux.html')), body(read('../src/client/mac-screen/index.html')));
 });
 
