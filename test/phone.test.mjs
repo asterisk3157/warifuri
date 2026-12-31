@@ -48,7 +48,7 @@ test('what scrolls on a phone ends above the tabs that float over it', () => {
 
 test('the screens that change places without a load name no fixed path of their own', () => {
   const swift = JSON.parse(/const SWIFT = (\[[^\]]*\])/.exec(read('app.js'))[1].replaceAll("'", '"'));
-  assert.deepEqual(swift, ['calendar', 'tasks', 'server', 'desk', 'settings']);
+  assert.deepEqual(swift, ['calendar', 'tasks', 'server', 'desk', 'logins', 'settings']);
   // Read once as the script loads, the path would stay that of the first screen.
   for (const name of swift) assert.doesNotMatch(read(`pages/${name}.js`), /^const \w+ = location\./m, name);
 });

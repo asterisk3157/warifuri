@@ -296,7 +296,7 @@ test('without the window, デスク is not a page and its API is not there', asy
   assert.equal((await fetch(`${base}/desk`, { headers: { cookie } })).status, 404);
   assert.equal((await fetch(`${base}/web/api/desk`, { headers: { cookie } })).status, 404);
   assert.equal((await (await fetch(`${base}/web/api/about`, { headers: { cookie } })).json()).desk, false);
-  assert.deepEqual(await (await fetch(`${base}/web/api/screens`, { headers: { cookie } })).json(), { screens: [] });
+  assert.deepEqual(await (await fetch(`${base}/web/api/screens`, { headers: { cookie } })).json(), { screens: [], logins: null });
 });
 
 test('deskUse: working during an errand or in the person\'s hands, recent for a while after, neither once the worker is gone', async () => {

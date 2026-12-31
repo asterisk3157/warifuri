@@ -202,7 +202,13 @@ function fill(part, s, d, ctx) {
 
 let latest = null;
 let shown = null; // { sig, parts: [{ id, el, box, info }], ctx } of what is on the page
-const sig = (d) => JSON.stringify([shownScreens(d).map((s) => s.id), d.linux && [d.linux.available, d.linux.holder]]);
+const sig = (d) => JSON.stringify([shownScreens(d).map((s) => s.id), d.linux && [d.linux.available, d.linux.holder], d.logins == null]);
+
+// The way to the logins, with a mark while one waits for the person.
+function markLogins(link, waiting) {
+  link.className = waiting ? 'wf-btn-primary' : 'wf-btn-line';
+  link.textContent = waiting ? 'ログインの許可' : 'ログイン';
+}
 
 function render(d, ctx) {
   const parts = shownScreens(d).map((s) => {
@@ -216,8 +222,10 @@ function render(d, ctx) {
     fill(part, s, d, ctx);
     return part;
   });
-  shown = { sig: sig(d), parts, ctx };
-  return h('div', { class: 'wf-page-scroll', data: { scroll: 'desk' } }, ctx.head(title()), ctx.banner(), ...parts.map((p) => p.el));
+  const link = d.logins === null || d.logins === undefined ? null : h('a', { href: '/logins' });
+  if (link) markLogins(link, d.logins);
+  shown = { sig: sig(d), parts, ctx, link };
+  return h('div', { class: 'wf-page-scroll', data: { scroll: 'desk' } }, ctx.head(title(), ...(link ? [h('span', { class: 'wf-head-gap' }), link] : [])), ctx.banner(), ...parts.map((p) => p.el));
 }
 
 function skeleton(ctx) {
@@ -232,6 +240,7 @@ function skeleton(ctx) {
 // A frame moved in the page would connect again.
 function busy() {
   if (!shown || !latest || sig(latest) !== shown.sig || shown.parts.some((p) => !p.el.isConnected)) return false;
+  if (shown.link) markLogins(shown.link, latest.logins);
   for (const p of shown.parts) fill(p, shownScreens(latest).find((x) => x.id === p.id), latest, shown.ctx);
   return true;
 }

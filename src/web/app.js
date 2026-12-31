@@ -13,14 +13,15 @@ import settings from './pages/settings.js';
 import knowledge from './pages/knowledge.js';
 import camera from './pages/camera.js';
 import desk from './pages/desk.js';
+import logins from './pages/logins.js';
 
-const PAGES = { calendar, tasks, checks, server, secretary, knowledge, camera, desk, settings };
+const PAGES = { calendar, tasks, checks, server, secretary, knowledge, camera, desk, logins, settings };
 const nameNow = () => location.pathname.split('/')[1] || 'calendar';
 let NAME = nameNow();
 // The mark of a page opened once more (src/server/web.mjs) is not part of its address.
 if (location.search === '?again') history.replaceState(history.state, '', location.pathname + location.hash);
 let page = PAGES[NAME] ?? calendar;
-const TITLES = { calendar: 'カレンダー', tasks: 'タスク', checks: '確認待ち', server: 'サーバー', secretary: '秘書', knowledge: 'ナレッジ', camera: 'カメラ', desk: 'デスク', settings: '設定' };
+const TITLES = { calendar: 'カレンダー', tasks: 'タスク', checks: '確認待ち', server: 'サーバー', secretary: '秘書', knowledge: 'ナレッジ', camera: 'カメラ', desk: 'デスク', logins: 'ログイン', settings: '設定' };
 const REFRESH_MS = 30_000;
 // How often the screens in use are asked about, so that the mark on デスク comes soon.
 const SCREENS_MS = 5_000;
@@ -96,7 +97,7 @@ function card(onclick = (e) => openAbout({ type: 'server' }, e.currentTarget)) {
 }
 
 function navItem(key, label, iconName, badge = 0, badgeWhat = '新しい知らせ') {
-  return h('a', { class: 'wf-nav-item', href: `/${key}`, aria: { current: NAME === key ? 'page' : undefined } }, icon(iconName), h('span', { text: label }),
+  return h('a', { class: 'wf-nav-item', href: `/${key}`, aria: { current: NAME === key || (NAME === 'logins' && key === 'desk') ? 'page' : undefined } }, icon(iconName), h('span', { text: label }),
     badge ? h('span', { class: 'wf-nav-badge', 'aria-label': `${badgeWhat} ${badge}件`, text: badge > 99 ? '99+' : String(badge) }) : null);
 }
 
@@ -119,9 +120,11 @@ const serverItem = () => navItem('server', 'サーバー', 'server');
 // The screens agents work on, all on one page: the number of those that wait for the person, or
 // a mark while work goes on. With none, デスク is still to come.
 const screens = () => state.about?.screens ?? [];
+// logins: a number once logins are set (/logins, reached from デスク).
+const hasDesk = () => Boolean(screens().length) || state.about?.logins != null || NAME === 'desk';
 function deskItem() {
-  if (!screens().length && NAME !== 'desk') return soonItem('デスク', 'desk');
-  const waits = screens().filter((s) => s.needs_you).length;
+  if (!hasDesk()) return soonItem('デスク', 'desk');
+  const waits = screens().filter((s) => s.needs_you).length + (state.about?.logins ?? 0);
   const item = navItem('desk', 'デスク', 'desk', waits, '操作待ち');
   if (!waits && screens().some((s) => s.working)) item.append(h('span', { class: 'wf-nav-live', role: 'img', 'aria-label': '作業中' }));
   return item;
@@ -142,7 +145,7 @@ function topButton() {
 }
 
 function deskButton() {
-  if (!screens().length && NAME !== 'desk') return null;
+  if (!hasDesk()) return null;
   const item = deskItem();
   item.className = 'wf-round wf-round-desk';
   return item;
@@ -237,7 +240,7 @@ async function refresh() {
 // asks for every script once more, which takes most of a second on a mobile line. What was read
 // last is drawn at once, then read again. The rest have streams or frames of their own that end
 // with their page.
-const SWIFT = ['calendar', 'tasks', 'server', 'desk', 'settings'];
+const SWIFT = ['calendar', 'tasks', 'server', 'desk', 'logins', 'settings'];
 const kept = new Map();
 let built = state.about?.build;
 // A lost login, a lost server and new screens on the server all need a real load.
@@ -291,11 +294,11 @@ window.addEventListener('popstate', () => {
 // drawn again when they changed. Not while the page is out of sight, nor where the page itself
 // is read as often (page.refreshMs).
 async function watchScreens() {
-  if (document.hidden || state.offline || state.login || !screens().length || page.refreshMs?.()) return;
+  if (document.hidden || state.offline || state.login || !hasDesk() || page.refreshMs?.()) return;
   try {
-    const now = (await api('/screens')).screens;
-    if (JSON.stringify(now) === JSON.stringify(screens())) return;
-    state.about.screens = now;
+    const { screens: now, logins: asks } = await api('/screens');
+    if (JSON.stringify(now) === JSON.stringify(screens()) && asks === state.about.logins) return;
+    Object.assign(state.about, { screens: now, logins: asks });
     renderNav();
   } catch {
     // The next reading of the page says what is wrong.

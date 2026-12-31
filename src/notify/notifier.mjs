@@ -17,6 +17,8 @@
 // (data.auto_closed), and the friends' birthdays near (data.birthday, from
 // src/secretary/birthdays.mjs, with no mention), as does the secretary's reply when the calendar changed under the plan
 // (data.alert).
+// An errand on the work machine that waits for the person to allow a login (data.desk_login) goes
+// with its own link, while it can still be allowed.
 // Nothing goes in the night, but while the person is talking, and the notes marked urgent (a
 // deadline within the night); what came then goes once the night is over, oldest first.
 // A question the secretary withdrew (state withdrawn) is rewritten in Discord: marked
@@ -47,7 +49,7 @@ export const TALK_MS = 30 * 60 * 1000;
 
 // The text to send for one message ({ text, mention, components }, or { messages: [{ text,
 // components }], mention } when it goes as more than one), or null when it is not sent. talking: the person is talking now (from Discord, or anywhere with mirror).
-export function noticeOf(m, link, { talking = false, mirror = false } = {}) {
+export function noticeOf(m, link, { talking = false, mirror = false, now = Date.now() } = {}) {
   const tail = link ? `\n${link}` : '';
   if (mirror && m.role === 'user' && m.actor !== 'discord') {
     const words = m.body.trim() || (m.data?.attachments?.length ? 'ファイルを送りました' : '');
@@ -68,6 +70,7 @@ export function noticeOf(m, link, { talking = false, mirror = false } = {}) {
   }
   if (m.role === 'system' && m.data?.failure) return { text: `${m.body}${tail}`, mention: true };
   if (m.role === 'system' && m.data?.deadline) return { text: `${m.body}${tail}`, mention: true };
+  if (m.role === 'system' && m.data?.desk_login) return m.data.desk_login.until > now ? { text: m.body, mention: true } : null;
   if (m.role === 'system' && m.data?.auto_closed) return { text: `${m.body}${tail}`, mention: false };
   // What code put in the schedule, and an event that landed on a block, while an AI outside is
   // the secretary (src/secretary/outside.mjs).
@@ -291,7 +294,7 @@ export function createNotifier({ ledger, discord, file, publicUrl = null, night 
         // An urgent note sent in the night is not sent again.
         const early = state.urgent.includes(m.id);
         if (early) state.urgent = state.urgent.filter((x) => x !== m.id);
-        const notice = early || (failure && failure === state.failure) ? null : noticeOf(m, talking ? null : link, { talking, mirror });
+        const notice = early || (failure && failure === state.failure) ? null : noticeOf(m, talking ? null : link, { talking, mirror, now: Number(now()) });
         if (notice) {
           try {
             const png = m.data?.calendar ? await picture(m).catch(() => null) : null;

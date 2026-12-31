@@ -15,6 +15,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { parseEnv } from 'node:util';
+import { gateAddress } from './desk/logins.mjs';
 import { parseWhen, parseNight } from './secretary/schedule.mjs';
 import { parseCameras, checkCameraAuth } from './server/cameras.mjs';
 
@@ -378,6 +379,12 @@ export const SETTINGS = [
     about: 'デスクの画面(KasmVNC)の場所。http://127.0.0.1:ポート の形で、この機械の中に届くようにする。WARIFURI_DESK_OWNER_AUTH と WARIFURI_DESK_VIEWER_AUTH と一緒に設定すると、Web 画面のデスクのタブで画面を見て、引き継げる',
     commands: ['serve'],
     check: (v) => (/^http:\/\/(127\.0\.0\.1|localhost|\[::1\]):\d{1,5}\/?$/.test(v) ? null : 'must be http://127.0.0.1:<port>'),
+  },
+  {
+    name: 'WARIFURI_DESK_GATE',
+    about: 'デスクのログインの窓口の場所。127.0.0.1:ポート の形で、ssh の転送などでこの機械の中に届くようにする。設定すると、秘書がログインの要る用事を頼めて、ユーザーが Web 画面でパスキー(Face ID など)を使って1回ずつ許可する。パスワードは warifuri を通らない',
+    commands: ['serve'],
+    check: (v) => (gateAddress(v) ? null : 'must be 127.0.0.1:<port>'),
   },
   {
     name: 'WARIFURI_SCREEN_MAC_URL',

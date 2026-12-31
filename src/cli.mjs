@@ -84,6 +84,7 @@ import { createCalendarWatch, NOTIFY_PATH } from './calendar/watch.mjs';
 import { login as googleLogin } from './calendar/login.mjs';
 import { createYahooSearch } from './transit/yahoo.mjs';
 import { createDesk } from './desk/desk.mjs';
+import { loginNotice } from './desk/logins.mjs';
 
 const VERSION = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 
@@ -613,6 +614,14 @@ function runServe(args) {
     process.exitCode = 1;
   });
   const sched = outside ? startOutside(cfg, outside, ledger) : startSecretary(cfg, chat, ledger);
+  // An errand that waits for the person to allow a login: said in the conversation, and sent at once.
+  if (desk?.logins) {
+    desk.logins.onAsk = (ask) => {
+      const note = loginNotice(ask, values.WARIFURI_PUBLIC_URL ?? null);
+      (outside ?? chat).notice(note.body, note.data);
+      sched?.send?.();
+    };
+  }
   server.listen(Number(values.WARIFURI_PORT), values.WARIFURI_HOST, () => {
     const addr = server.address();
     const host = addr.family === 'IPv6' ? `[${addr.address}]` : addr.address;
@@ -630,7 +639,7 @@ function runServe(args) {
       process.stdout.write(`warifuri: web screens at ${base}/calendar; log in once with this URL (single use, 15 minutes):\n`);
       process.stdout.write(`warifuri:   ${base}/web/login#token=${server.web.issueLogin()}\n`);
     }
-    if (desk) process.stdout.write(`warifuri: desk: errands ${desk.tool ? 'on' : 'off (no WARIFURI_DESK_MCP, or no claude)'}, window ${desk.window ? 'on' : 'off'}\n`);
+    if (desk) process.stdout.write(`warifuri: desk: errands ${desk.tool ? 'on' : 'off (no WARIFURI_DESK_MCP, or no claude)'}, window ${desk.window ? 'on' : 'off'}, logins ${desk.logins ? 'on' : 'off'}\n`);
     // Messages sent before a restart and not answered yet get their reply now.
     chat.kickAll();
     watch?.start();
@@ -734,7 +743,7 @@ function startOutside(cfg, outside, ledger) {
   });
   scheduler.start();
   log(`secretary: the role is held outside by device ${outside.device}; no claude is started here. Blocks of the next day: ${showWhen(schedule.jobs.nightly)}`);
-  return { stop: () => scheduler.stop() };
+  return { stop: () => scheduler.stop(), send: () => notifier.tick().catch((err) => log(`discord: ${err.message}`)) };
 }
 
 // The secretary's clock in serve, when WARIFURI_SECRETARY is on: { stop } or null. Only one
@@ -837,6 +846,7 @@ function startSecretary(cfg, chat, ledger) {
   scheduler.start();
   log(`secretary on: ${secretary.describeSchedule(ready.schedule)}; logs in ${secretary.paths(cfg.home).logs}`);
   return {
+    send: () => notifier.tick().catch((err) => log(`discord: ${err.message}`)),
     stop() {
       scheduler.stop();
       gateway?.stop();

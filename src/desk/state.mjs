@@ -62,9 +62,9 @@ function processAlive(pid) {
 }
 
 function hands(io) {
-  const { stateDir, now = Date.now, alive = processAlive, kill = (pid) => process.kill(pid, 'SIGTERM') } = io ?? {};
+  const { stateDir, now = Date.now, alive = processAlive, kill = (pid) => process.kill(pid, 'SIGTERM'), rename: move = rename } = io ?? {};
   if (typeof stateDir !== 'string' || stateDir === '') throw new Error('desk: no stateDir');
-  return { stateDir, now, alive, kill };
+  return { stateDir, now, alive, kill, rename: move };
 }
 
 const empty = () => ({ holder: 'none', task: null, last: null, updated_at: null });
@@ -141,6 +141,20 @@ async function locked(stateDir, work) {
   }
 }
 
+// Puts the new file in the place of the old one. Windows refuses that for the moment in which
+// somebody reads the old one (the worker and the Web screens read it often): tried again then.
+async function replace(from, to, move) {
+  const until = Date.now() + LOCK_WAIT_MS;
+  for (;;) {
+    try {
+      return await move(from, to);
+    } catch (err) {
+      if (!['EPERM', 'EACCES', 'EBUSY'].includes(err.code) || Date.now() > until) throw err;
+      await sleep(LOCK_STEP_MS);
+    }
+  }
+}
+
 // Reads the state, lets `step` say what it becomes, and writes that. `step` gets the state,
 // the time as ISO and the hands, and returns the new state, or nothing when nothing changes
 // (then nothing is written). Resolves to the state as it now stands.
@@ -162,7 +176,7 @@ async function change(io, step) {
     const written = { holder: next.holder, task: next.task, last: next.last, updated_at: at };
     const part = `${file}.${process.pid}.part`;
     await writeFile(part, `${JSON.stringify(written, null, 2)}\n`);
-    await rename(part, file);
+    await replace(part, file, hand.rename);
     return written;
   });
 }

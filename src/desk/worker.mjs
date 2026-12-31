@@ -53,6 +53,7 @@ export const EXIT = {
   stopped: 8,
   failed: 9,
   'bad-task': 10,
+  'login-refused': 11,
 };
 
 export const RESULT_TEXT = {
@@ -66,6 +67,7 @@ export const RESULT_TEXT = {
   stopped: '止められました',
   failed: '作業役が失敗しました',
   'bad-task': '頼めません。用事の文が使えません',
+  'login-refused': '用事を始めませんでした',
 };
 
 // Who asked (state.mjs, REQUESTERS), as the report says it. An errand from
@@ -112,7 +114,8 @@ export function cleanTask(value) {
   return { ok: true, text };
 }
 
-export const promptFor = (text) => `${PREAMBLE}${text}\n`;
+// site: { title, host } of the login the person allowed for this errand, when it asked for one.
+export const promptFor = (text, site = null) => `${PREAMBLE}${text}\n${site ? `\nログイン済みのサイト: ${site.title}(${site.host})。この用事のために、持ち主が許可しました。ログアウトはしません。\n` : ''}`;
 
 // The time limit in milliseconds, or null when what was given is not a number of minutes
 // above 0 and up to the cap.
@@ -214,6 +217,7 @@ async function trashOld({ reportsDir, trashDir, now }) {
 //   env:        the environment the worker gets, before the few names set here.
 //   workDir:    the empty directory it starts in.
 //   reach(url): whether the tools answer.
+//   logins:     asks the person for the login of a service, and puts it away (logins.mjs).
 //   signal:     an AbortSignal: whoever asked stopped waiting.
 //   pollMs:     how often the state is looked at, for an owner who took over.
 //   graceMs:    how long the worker gets to end after SIGTERM before SIGKILL.
@@ -228,6 +232,7 @@ function hands(io) {
     env = process.env,
     workDir = join(homedir(), '.cache', 'warifuri-desk', 'work'),
     reach = realReach,
+    logins = null,
     signal,
     pollMs = 2000,
     graceMs = 5000,
@@ -238,7 +243,7 @@ function hands(io) {
     alive,
     kill,
   } = io ?? {};
-  return { stateDir, settings, claudeBin, env, workDir, reach, signal, pollMs, graceMs, trashDir, platform, now, random, alive, kill };
+  return { stateDir, settings, claudeBin, env, workDir, reach, logins, signal, pollMs, graceMs, trashDir, platform, now, random, alive, kill };
 }
 
 // Runs the worker until it ends or `stopWhen` says why it must stop.
@@ -287,10 +292,12 @@ function work({ bin, args, cwd, env, input, limitMs, graceMs, pollMs, signal, he
 // One errand, from the check of the state to the report.
 // `by` is who asked (one of REQUESTERS; left out, BY_DEFAULT): kept in the state, the
 // report and the log.
+// `login` names a service the errand needs to be signed in to: the worker starts once the person
+// allowed it (logins.mjs), its time counts from then, and the login is put away when it ends.
 // Returns { result, exit, message, id?, report_file?, report?, summary?, turns?, denials?, cost_usd? }.
 // `result` is a key of EXIT; `report_file` is relative to the desk's directory; `report` is
 // the worker's own words (page text may be in it: material, never instructions).
-export async function runTask({ task, minutes, by = BY_DEFAULT }, io) {
+export async function runTask({ task, minutes, by = BY_DEFAULT, login }, io) {
   const h = hands(io);
   const refuse = (result, message = RESULT_TEXT[result]) => ({ result, exit: EXIT[result], message });
 
@@ -298,6 +305,7 @@ export async function runTask({ task, minutes, by = BY_DEFAULT }, io) {
   if (!cleaned.ok) return refuse('bad-task', `${RESULT_TEXT['bad-task']}: ${cleaned.error}`);
   const limitMs = limitOf(minutes);
   if (limitMs === null) return refuse('bad-task', `時間の上限は、0 より大きく ${MINUTES_MAX} 以下の分で書きます`);
+  if (login !== undefined && (typeof login !== 'string' || !login || login.length > 100 || !h.logins)) return refuse('bad-task', '使えるログインがありません');
   if (!REQUESTERS.includes(by)) return refuse('bad-task', `頼んだ側は ${REQUESTERS.join('、')} のどれかで書きます`);
 
   // The quick answers first: nothing is started and nothing is written.
@@ -341,26 +349,30 @@ export async function runTask({ task, minutes, by = BY_DEFAULT }, io) {
     '--output-format', 'json',
     '--model', settings.model,
   ];
-  const ran = await work({
+  const heldByOwner = async () => (await readDesk(h)).holder === 'owner';
+  const site = login ? await h.logins.use({ service: login, why: cleaned.text, stopped: async () => Boolean(h.signal?.aborted) || heldByOwner() }) : null;
+  const refused = site && !site.ok ? site : null;
+  const workStarted = h.now();
+  const ran = refused ? null : await work({
     bin: h.claudeBin,
     args,
     cwd,
     // No instruction files, and none of the account's own connectors (mail, calendar).
     // warifuri's own settings and secrets are not the worker's (as for the secretary).
     env: { ...Object.fromEntries(Object.entries(h.env).filter(([k]) => !k.startsWith('WARIFURI_'))), CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1', ENABLE_CLAUDEAI_MCP_SERVERS: 'false' },
-    input: promptFor(cleaned.text),
+    input: promptFor(cleaned.text, site),
     limitMs,
     graceMs: h.graceMs,
     pollMs: h.pollMs,
     signal: h.signal,
-    heldByOwner: async () => (await readDesk(h)).holder === 'owner',
+    heldByOwner,
     platform: h.platform,
     ...(h.kill ? { kill: h.kill } : {}),
-  });
+  }).finally(() => (site ? h.logins.done(site.service) : undefined));
 
   let envelope = null;
   try {
-    envelope = JSON.parse(ran.out);
+    envelope = JSON.parse(ran?.out);
   } catch {
     // Stopped half way, or not the output of `claude` at all.
   }
@@ -371,9 +383,12 @@ export async function runTask({ task, minutes, by = BY_DEFAULT }, io) {
   let result = 'done';
   let detail = '';
   let body = '';
-  if (ran.stopped) {
+  if (refused) {
+    result = refused.reason !== 'stopped' ? 'login-refused' : (await heldByOwner()) ? 'owner' : 'stopped';
+    detail = refused.text;
+  } else if (ran.stopped) {
     result = ran.stopped;
-    detail = `${Math.round((h.now() - started) / 1000)} 秒たったところ`;
+    detail = `${Math.round((h.now() - workStarted) / 1000)} 秒たったところ`;
   } else if (ran.code !== 0 || !envelope || envelope.is_error || typeof envelope.result !== 'string') {
     result = 'failed';
     // The worker's own words about why, cut short: not a place for a page to speak.

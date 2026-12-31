@@ -6,8 +6,9 @@
 //   { tool:   whether errands can be asked (the browser tool's address and claude are there),
 //     window: whether the window can be shown (its address and both of its users),
 //     relay:  what passes the window on (relay.mjs), or null without the window,
-//     run({ task, minutes, by, signal }): one errand, as worker.mjs's runTask,
-//     start({ task, minutes, by }): the same, but it goes on without whoever asked; returns the
+//     logins: the logins an errand may ask the person for (logins.mjs), or null without its gate,
+//     run({ task, minutes, by, login, signal }): one errand, as worker.mjs's runTask,
+//     start({ task, minutes, by, login }): the same, but it goes on without whoever asked; returns the
 //             id to wait by,
 //     wait(id, ms, signal): what run gives once the errand of that id ended, { result: 'running', id }
 //             while it goes on, or null when there is none of that id,
@@ -21,6 +22,7 @@ import { randomUUID } from 'node:crypto';
 import { findOnPath } from '../client/connect.mjs';
 import { readDesk, takeControl, returnControl, deskUse } from './state.mjs';
 import { runTask, RESULT_TEXT } from './worker.mjs';
+import { createLogins } from './logins.mjs';
 import { createDeskRelay, deskConfig, publicDesk } from './relay.mjs';
 
 export const DESK_DIR = 'desk';
@@ -45,6 +47,7 @@ export function createDesk({ home, env = process.env, log = () => {}, io = {} })
       report: (line) => log(line),
     })
     : null;
+  const logins = config.gate ? createLogins({ address: config.gate, log, ...io.logins }) : null;
   // The errands running in this process: a worker is a child of the server, and is stopped with it.
   const running = new Set();
   const started = new Map(); // id -> { ended: a promise of what run gives, at: when it ended, or null }
@@ -52,15 +55,16 @@ export function createDesk({ home, env = process.env, log = () => {}, io = {} })
     tool: Boolean(config.mcp && claudeBin),
     window: relay !== null,
     relay,
+    logins,
     stateDir,
-    run: async ({ task, minutes, by, signal }) => {
+    run: async ({ task, minutes, by, login, signal }) => {
       const stopping = new AbortController();
       const onAbort = () => stopping.abort();
       if (signal?.aborted) stopping.abort();
       signal?.addEventListener('abort', onAbort);
       running.add(stopping);
       try {
-        return await runTask({ task, minutes, by }, { ...stateIo, settings: { mcp: config.mcp, model }, claudeBin, signal: stopping.signal });
+        return await runTask({ task, minutes, by, login }, { ...stateIo, logins, settings: { mcp: config.mcp, model }, claudeBin, signal: stopping.signal });
       } finally {
         running.delete(stopping);
         signal?.removeEventListener('abort', onAbort);
