@@ -514,7 +514,7 @@ export function createWeb({
   const deskPages = ['desk', ...Object.keys(SCREENS).map((id) => `desk/${id}`)];
   // Where a login goes on to: the page that asked for it, kept in a short cookie. Only the pages
   // served here are ever written there or taken from it.
-  const pageNames = [...PAGES, ...(cameras.length ? ['camera'] : []), ...deskPages];
+  const pageNames = [...PAGES, ...(cameras.length ? ['camera'] : []), ...(desk?.logins ? ['logins'] : []), ...deskPages];
   const nextCookie = `${cookieName}_next`;
   const nextOptions = { httpOnly: true, sameSite: 'lax', secure, path: '/' };
   const takeNext = (req, res) => {
@@ -524,7 +524,7 @@ export function createWeb({
   };
   for (const p of pageNames) {
     router.get(`/${p}`, limited, async (req, res, next) => {
-      if (deskPages.includes(p) && !deskWindow && !(await deskScreens()).length) return next();
+      if (deskPages.includes(p) && !deskWindow && !desk?.logins && !(await deskScreens()).length) return next();
       if (!allowed(req)) {
         // A link on another site: the browser leaves the Strict cookie out, though the person may
         // be logged in. Opened once more (and only once) from a page of our own, it goes along.
@@ -646,12 +646,13 @@ export function createWeb({
   // Read every few seconds by an open page, so it is only this.
   api.get('/screens', async (req, res, next) => {
     try {
-      return res.json({ screens: await deskScreens() });
+      return res.json({ screens: await deskScreens(), logins: loginsWaiting() });
     } catch (err) {
       return next(err);
     }
   });
 
+  const loginsWaiting = () => (desk?.logins ? desk.logins.waiting() : null);
   const build = buildOf(assetsDir);
   const aboutOf = async (req) => ({
     // Which screens these are: a page open since before an update loads itself again (app.js).
@@ -669,6 +670,8 @@ export function createWeb({
     cameras: cameras.length > 0,
     // Whether デスク is in the menu (its window is set).
     desk: deskWindow,
+    // How many errands wait for a login to be allowed, or null: no logins are set.
+    logins: loginsWaiting(),
     screens: await deskScreens(),
   });
   api.get('/about', async (req, res) => res.json(await aboutOf(req)));
@@ -678,7 +681,7 @@ export function createWeb({
   api.get('/desk/screens', async (req, res, next) => {
     try {
       const [list, linux] = await Promise.all([deskScreens(), desk?.relay ? desk.read().then(deskAnswer) : null]);
-      return res.json({ screens: list, mac: screens.mac(), linux });
+      return res.json({ screens: list, mac: screens.mac(), linux, logins: loginsWaiting() });
     } catch (err) {
       return next(err);
     }
@@ -734,6 +737,20 @@ export function createWeb({
       return next(err);
     }
   });
+
+  // ログイン: what the errands may sign in to, and the person's answer to one that asks. The
+  // answer is a signature of their passkey, which the gate on the work machine checks (logins.mjs).
+  if (desk?.logins) {
+    api.get('/logins', async (req, res, next) => {
+      try {
+        return res.json(await desk.logins.view(typeof req.query.id === 'string' ? req.query.id : null));
+      } catch (err) {
+        return next(err);
+      }
+    });
+    api.post('/logins/allow', sameOrigin, smallJson, (req, res, next) => desk.logins.allow(req.body).then((r) => res.json(r), next));
+    api.post('/logins/deny', sameOrigin, smallJson, (req, res, next) => desk.logins.deny(req.body?.id).then((r) => res.json(r), next));
+  }
 
   // カメラ: each camera's name and the address of its relayed live view on this server.
   api.get('/cameras', (req, res) => {

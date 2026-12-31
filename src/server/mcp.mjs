@@ -164,6 +164,7 @@ function noticeKind(m) {
   if (m.data?.scheduled === 'replan') return 'replan';
   if (m.data?.failure) return 'failure';
   if (m.data?.deadline) return 'deadline';
+  if (m.data?.desk_login) return 'desk_login';
   if (m.data?.auto_closed) return 'auto_closed';
   if (m.data?.birthday) return 'birthday';
   if (m.data?.plan) return 'plan';
@@ -833,6 +834,7 @@ function registerWriteTools(server, ledger, device, { write, writer, knowledge, 
   // only the browser tools of the work machine, and waits for its report (src/desk/worker.mjs).
   // A guest never gets it (scope.mjs lists the tools a scope allows).
   if (desk?.tool) {
+    const loginArg = desk.logins ? { login: z.string().min(1).max(100).optional() } : {};
     tool(
       'desk',
       'Hand one errand in a web browser to the desk (デスク), the work machine with Chrome, and wait for the report. A ' +
@@ -847,18 +849,25 @@ function registerWriteTools(server, ledger, device, { write, writer, knowledge, 
         'check what matters before telling the person. When it says a login or a press of the person is needed, the page is ' +
         'left open there: ask for it with screen (linux, needs_you), give the person its url, and once they are finished hand ' +
         'the desk the rest as a new errand.' +
+        (desk.logins
+          ? ' login: only when the errand cannot be done without being signed in to a site: the name of one login the person ' +
+            'registered on the desk (a name that is not there is refused with the names there are). The person gets a notice, ' +
+            'reads your task there, and allows it with their passkey within a few minutes, for this errand only; the worker ' +
+            'starts signed in after that, and the site is signed out when it ends. login-refused: it was not allowed or the ' +
+            'login failed, and message says why; tell the person, and do not ask again unless they want it.'
+          : '') +
         (outside
           ? ' After about 45 seconds it answers result running with an errand id, and the worker goes on: call desk again with ' +
             'errand (and no task) until another result comes.'
           : ''),
       outside
-        ? { task: z.string().min(1).optional(), minutes: z.number().positive().max(15).optional(), errand: z.string().optional() }
-        : { task: z.string().min(1), minutes: z.number().positive().max(15).optional() },
-      async ({ task, minutes, errand }, extra) => {
+        ? { task: z.string().min(1).optional(), minutes: z.number().positive().max(15).optional(), errand: z.string().optional(), ...loginArg }
+        : { task: z.string().min(1), minutes: z.number().positive().max(15).optional(), ...loginArg },
+      async ({ task, minutes, errand, login }, extra) => {
         if (outside && Boolean(task) === Boolean(errand)) return refusal(['task(新しい用事)か errand(待っている用事の番号)の、どちらか1つを渡します']);
         const done = outside
-          ? await desk.wait(errand ?? desk.start({ task, minutes, by: 'secretary' }), DESK_WAIT_MS, extra?.signal)
-          : await desk.run({ task, minutes, by: 'secretary', signal: extra?.signal });
+          ? await desk.wait(errand ?? desk.start({ task, minutes, by: 'secretary', ...given({ login }) }), DESK_WAIT_MS, extra?.signal)
+          : await desk.run({ task, minutes, by: 'secretary', ...given({ login }), signal: extra?.signal });
         if (!done) return refusal([`用事 ${errand} がありません。終わってから1時間たったか、サーバーが起動し直しました`]);
         if (done.result === 'running') return result({ result: done.result, message: done.message, errand: done.id });
         return result({

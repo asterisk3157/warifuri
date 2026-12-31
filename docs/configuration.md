@@ -100,6 +100,7 @@ warifuri の設定とデータベースは、データのフォルダにまと�
 | `WARIFURI_DESK_MCP` | デスク(秘書がブラウザで調べものをする作業用の機械)のブラウザの道具(Playwright MCP)の場所。http://localhost:ポート/mcp の形で、ssh の転送などでこの機械の中に届くようにする。設定すると、秘書が desk の道具で用事を頼める。用事は、ブラウザの道具だけを持つ別の claude(作業役)が行う | なし |  |  | serve |
 | `WARIFURI_DESK_MODEL` | デスクの作業役の claude のモデル | `sonnet` |  |  | serve |
 | `WARIFURI_DESK_VNC` | デスクの画面(KasmVNC)の場所。http://127.0.0.1:ポート の形で、この機械の中に届くようにする。WARIFURI_DESK_OWNER_AUTH と WARIFURI_DESK_VIEWER_AUTH と一緒に設定すると、Web 画面のデスクのタブで画面を見て、引き継げる | なし |  |  | serve |
+| `WARIFURI_DESK_GATE` | デスクのログインの窓口の場所。127.0.0.1:ポート の形で、ssh の転送などでこの機械の中に届くようにする。設定すると、秘書がログインの要る用事を頼めて、ユーザーが Web 画面でパスキー(Face ID など)を使って1回ずつ許可する。パスワードは warifuri を通らない | なし |  |  | serve |
 | `WARIFURI_SCREEN_MAC_URL` | デスクから開く Mac の画面のページ。https://ホスト名:ポート の形で、Mac の warifuri mac-screen が tailscale serve で出す。サーバーと Mac の両方に、同じ値を書く。WARIFURI_SCREEN_MAC_DEVICE と一緒に設定するまで、Mac の画面は開けない | なし |  |  | serve、mac-screen |
 | `WARIFURI_SCREEN_MAC_DEVICE` | Mac の warifuri mac-screen が使うデバイスの名前。画面を開く合図は、このデバイスに送る | なし |  |  | serve |
 | `WARIFURI_SCREEN_MAC_USER` | Mac の画面を開ける Tailscale のユーザー(ログイン名)。ほかのユーザーには、ページも画面も出さない | なし |  |  | mac-screen |

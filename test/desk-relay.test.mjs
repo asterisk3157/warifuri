@@ -20,7 +20,7 @@ test('settings: the desk is set up when the address and both users are there', (
   assert.equal(config.ownerAuth, 'owner:pw:with:colons');
   assert.equal(config.viewerAuth, 'viewer:pw');
 
-  assert.deepEqual(deskConfig({}), { vnc: null, mcp: null, ownerAuth: null, viewerAuth: null, relay: false, given: false });
+  assert.deepEqual(deskConfig({}), { vnc: null, mcp: null, gate: null, ownerAuth: null, viewerAuth: null, relay: false, given: false });
   for (const name of ['WARIFURI_DESK_VNC', 'WARIFURI_DESK_OWNER_AUTH', 'WARIFURI_DESK_VIEWER_AUTH']) {
     const partial = deskConfig({ ...full, [name]: '' });
     assert.equal(partial.relay, false, name);

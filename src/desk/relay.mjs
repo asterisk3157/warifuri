@@ -20,6 +20,7 @@
 //     page connects again.
 import { request as httpRequest } from 'node:http';
 import { connect } from 'node:net';
+import { gateAddress } from './logins.mjs';
 import { HOLDERS } from './state.mjs';
 
 const ANSWER_TIMEOUT_MS = 15_000;
@@ -70,12 +71,13 @@ function authOf(value) {
 //   WARIFURI_DESK_MCP          where the browser tool is reached, http://localhost:8932/mcp
 //   WARIFURI_DESK_OWNER_AUTH   user:password of the KasmVNC user that may write
 //   WARIFURI_DESK_VIEWER_AUTH  user:password of the one that may only look
-// Returns { vnc, mcp, ownerAuth, viewerAuth, relay, given }: `vnc` a URL or null, `mcp` the
+//   WARIFURI_DESK_GATE         where the gate of the logins is reached, 127.0.0.1:8446
+// Returns { vnc, mcp, gate, ownerAuth, viewerAuth, relay, given }: `vnc` a URL or null, `mcp` the
 // address as text or null. `relay`: everything the web view needs to pass the window on is
-// there (the address and both users). `given`: at least one of the four was set at all.
+// there (the address and both users). `given`: at least one of them was set at all.
 // The two passwords are in what is returned: it is not to be logged or sent.
 export function deskConfig(env = process.env) {
-  const names = ['WARIFURI_DESK_VNC', 'WARIFURI_DESK_MCP', 'WARIFURI_DESK_OWNER_AUTH', 'WARIFURI_DESK_VIEWER_AUTH'];
+  const names = ['WARIFURI_DESK_VNC', 'WARIFURI_DESK_MCP', 'WARIFURI_DESK_OWNER_AUTH', 'WARIFURI_DESK_VIEWER_AUTH', 'WARIFURI_DESK_GATE'];
   const vnc = localUrl(env.WARIFURI_DESK_VNC, { bare: true });
   const mcp = localUrl(env.WARIFURI_DESK_MCP, { bare: false });
   const ownerAuth = authOf(env.WARIFURI_DESK_OWNER_AUTH);
@@ -83,6 +85,7 @@ export function deskConfig(env = process.env) {
   return {
     vnc,
     mcp: mcp === null ? null : mcp.href,
+    gate: gateAddress(env.WARIFURI_DESK_GATE),
     ownerAuth,
     viewerAuth,
     relay: vnc !== null && ownerAuth !== null && viewerAuth !== null,

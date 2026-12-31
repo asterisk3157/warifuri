@@ -1248,6 +1248,23 @@ button.wf-allday-ev { border: none; font: inherit; font-size: 13px; font-weight:
 .wf-set-login { padding: 12px 20px; display: flex; flex-direction: column; gap: 4px; }
 
 /* デスク: the screen of the work machine, and who holds its controls. */
+/* ログイン */
+.wf-login-ask, .wf-login-list { padding: 18px 20px; max-width: 640px; box-sizing: border-box; width: 100%; }
+.wf-login-ask h2, .wf-login-list h2 { margin: 0; font-size: 18px; }
+.wf-login-host { margin: 0; font-size: 14px; color: var(--sub); overflow-wrap: anywhere; }
+.wf-login-ask dl { margin: 16px 0; display: flex; flex-direction: column; gap: 12px; }
+.wf-login-ask dt { font-size: 13px; color: var(--sub); }
+.wf-login-ask dd { margin: 2px 0 0; overflow-wrap: anywhere; }
+.wf-login-act { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.wf-login-act button { min-height: 48px; }
+.wf-login-note { margin: 0; font-weight: 600; }
+.wf-login-list ul { margin: 8px 0 0; padding: 0; list-style: none; }
+.wf-login-list li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 0; border-top: 1px solid var(--hair); }
+.wf-login-list li:first-child { border-top: 0; }
+.wf-login-list li > span:first-child { min-width: 0; display: flex; flex-direction: column; }
+.wf-login-list p { margin: 8px 0 0; color: var(--sub); }
+.wf-login-name { font-weight: 600; }
+.wf-login-state { flex: none; font-size: 14px; color: var(--sub); }
 .wf-desk { overflow: hidden; display: flex; flex-direction: column; }
 .wf-desk-view { position: relative; width: 100%; aspect-ratio: 16 / 10; max-height: calc(100dvh - 260px); background: var(--fill); }
 .wf-desk-view > .wf-skel { position: absolute; inset: 0; }
