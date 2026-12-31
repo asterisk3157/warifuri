@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, readdirSync, realpathSync, utimesSync, writeFileSync } from 'node:fs';
+import { rename } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -40,6 +41,25 @@ test('state: without a file nobody holds the controls, and reading writes nothin
   assert.deepEqual(HOLDERS, ['none', 'secretary', 'owner']);
   assert.deepEqual(await readDesk(io), NOBODY);
   assert.deepEqual(readdirSync(stateDir), []);
+});
+
+test('state: a file that is being read is replaced a moment later, and another failure is told', async () => {
+  const { io, stateDir, onDisk } = desk();
+  const codes = ['EPERM', 'EACCES', 'EBUSY'];
+  io.rename = async (from, to) => {
+    const code = codes.shift();
+    if (code) throw Object.assign(new Error(code), { code });
+    return rename(from, to);
+  };
+  await takeControl(io);
+  assert.equal(codes.length, 0);
+  assert.equal(onDisk().holder, 'owner');
+  assert.deepEqual(readdirSync(stateDir), [DESK_FILE]);
+
+  io.rename = async () => {
+    throw Object.assign(new Error('full'), { code: 'ENOSPC' });
+  };
+  await assert.rejects(returnControl(io), { code: 'ENOSPC' });
 });
 
 test('state: an errand begins and ends, in the shape of the design', async () => {
