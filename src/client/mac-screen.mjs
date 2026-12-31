@@ -1,7 +1,7 @@
 // `warifuri mac-screen`: the helper on the person's Mac that opens its screen to their phone.
 // It runs all the time and opens nothing by itself. It waits at the warifuri server (a request
-// it makes, so the Mac takes none) for the person to press 操作する there. Then, and for ten
-// minutes at most, it
+// it makes, so the Mac takes none) for the person to press 操作する there. Then, and for half
+// an hour at most, it
 //   - serves one page and a WebSocket on 127.0.0.1, which pass on to the Mac's own Screen
 //     Sharing (127.0.0.1:5900), and
 //   - has Tailscale show them inside the tailnet (`tailscale serve`, in the foreground, so that it
@@ -16,6 +16,10 @@
 // site's page cannot open it).
 // Screen Sharing then asks for the Mac's own user and password, every time.
 //
+// The person stays connected from one ask of an agent to the next: 終わった on the page tells the
+// agent, and leaves the screen open. While a phone is connected, the agents' tools are kept off
+// the screen (holdFile), whatever the server says.
+//
 // It does not open on a macOS whose Screen Sharing has a known hole (macosOk).
 
 import fs from 'node:fs';
@@ -29,17 +33,18 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { WebSocketServer } from 'ws';
 import { Incoming, lighten } from './mac-lighter.mjs';
+import { adminWaiting } from './mac-admin.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PAGE = path.join(HERE, 'mac-screen');
 const VNC_ROOT = path.join(path.dirname(createRequire(import.meta.url).resolve('@novnc/novnc')), '..');
-const MAX_MS = 10 * 60_000;
+const MAX_MS = 30 * 60_000;
 const READY_MS = 15_000;
 const RETRY_MS = 10_000;
 const HOLD_MS = 2 * 60_000;
 // The phone stops the page while the person is in another app. The Mac's page then waits this
-// long for it: enough to look up a password or a code there, and not the whole ten minutes.
-const AWAY_MS = 2 * 60_000;
+// long for it: enough to read what the agent wrote there and come back, and not the whole time.
+const AWAY_MS = 10 * 60_000;
 const PING_MS = 10_000;
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8' };
 
@@ -86,8 +91,10 @@ function canConnect(port) {
 // The page and the WebSocket on 127.0.0.1. url: the address the phone sees. user: the one
 // Tailscale user let in, phones: the addresses let in (none: all of that user's). account: the
 // Mac's user, written into the login. until(): when it ends (ms). onClose: 操作を返す was pressed.
+// onDone: 終わった was. asks(): what waits for the person, for the page: { ask, admin }.
+// onPhone(connected, live): whether a phone is connected, and past the Mac's own login.
 // scaleOf: how much smaller the picture goes out (mac-lighter.mjs).
-export async function openWindow({ url, user, phones = [], account = '', until, vncPort = 5900, backUrl, onClose, onAway = () => {}, awayMs = AWAY_MS, pingMs = PING_MS, scaleOf = scaleOfMac, log = () => {} }) {
+export async function openWindow({ url, user, phones = [], account = '', until, vncPort = 5900, backUrl, onClose, onDone = () => {}, asks = () => ({}), onPhone = () => {}, onAway = () => {}, awayMs = AWAY_MS, pingMs = PING_MS, scaleOf = scaleOfMac, log = () => {} }) {
   let light = true; // off once it failed: the next connection takes the picture as it comes
   const own = new URL(url);
   const allowed = (req) =>
@@ -107,6 +114,12 @@ export async function openWindow({ url, user, phones = [], account = '', until, 
       onClose();
       return undefined;
     }
+    if (req.method === 'POST' && (name === '/done' || name === '/live')) {
+      if (req.headers.origin !== own.origin) return say(res, 403, 'not allowed');
+      if (name === '/done') onDone();
+      else if (sockets.clients.size > 0) onPhone(true, true);
+      return res.writeHead(204, guard).end();
+    }
     // The login form is really sent, so that the phone offers to keep the password; its fields have
     // no names, so that nothing of them is in it. Whatever comes is not read.
     if (req.method === 'POST' && name === '/login') {
@@ -114,7 +127,7 @@ export async function openWindow({ url, user, phones = [], account = '', until, 
       return res.writeHead(204, guard).end();
     }
     if (req.method !== 'GET') return say(res, 405, 'method not allowed');
-    if (name === '/state') return say(res, 200, JSON.stringify({ left_ms: Math.max(0, until() - Date.now()), back: backUrl, account }), 'application/json');
+    if (name === '/state') return say(res, 200, JSON.stringify({ left_ms: Math.max(0, until() - Date.now()), back: backUrl, account, ...asks() }), 'application/json');
     // The page's own files, and noVNC's scripts. A name holds no `..`.
     const file = name === '/' ? path.join(PAGE, 'index.html')
       : /^\/(page\.(js|css)|hands\.js|touch\.js)$/.test(name) ? path.join(PAGE, name)
@@ -143,9 +156,11 @@ export async function openWindow({ url, user, phones = [], account = '', until, 
     }
     sockets.handleUpgrade(req, socket, head, (ws) => {
       clearTimeout(away);
+      onPhone(true, false); // held before anything of the picture passes
       ws.on('pong', () => { ws.quiet = false; });
       ws.on('close', () => {
         if (shut || sockets.clients.size > 0) return;
+        onPhone(false, false);
         clearTimeout(away);
         away = setTimeout(onAway, awayMs);
       });
@@ -240,9 +255,10 @@ const bringFront = (app) => {
 };
 
 // The helper itself. holdFile: where it says to the screen hook of this Mac that the person is at
-// the screen (src/client/screen-hook.mjs), or null. settings: { server, key, url, user, phones }. io: what tests replace.
+// the screen (src/client/screen-hook.mjs), or null. home: the data directory, where mac-admin
+// says what it waits for, or null. settings: { server, key, url, user, phones }. io: what tests replace.
 // Resolves when `signal` aborts.
-export async function runMacScreen({ server, key, url, user, phones = [], holdFile = null }, { signal, log = () => {}, io = {} } = {}) {
+export async function runMacScreen({ server, key, url, user, phones = [], holdFile = null, home = null }, { signal, log = () => {}, io = {} } = {}) {
   const { platform = process.platform, version = macosVersion, bin = tailscaleBin(), vncPort = 5900, fetchImpl = fetch, retryMs = RETRY_MS, maxMs = MAX_MS, front = bringFront } = io;
   const base = server.replace(/\/+$/, '');
   const headers = { authorization: `Bearer ${key}`, 'content-type': 'application/json' };
@@ -250,16 +266,18 @@ export async function runMacScreen({ server, key, url, user, phones = [], holdFi
   let open = null; // { id, window, serve, timer }
   // Written again with each answer of the server and with each try to reach it, and lapses by
   // itself when this helper is gone.
-  let hold = false;
+  let hold = false; // the server's word
+  let phone = { connected: false, live: false };
+  let shown = null; // the ask the page shows: { id, text, auto }
   const setHold = (on) => {
     hold = on;
     if (!holdFile) return;
-    if (!on) {
+    if (!on && !phone.connected) {
       fs.rmSync(holdFile, { force: true });
       return;
     }
     fs.mkdirSync(path.dirname(holdFile), { recursive: true });
-    fs.writeFileSync(`${holdFile}.part`, JSON.stringify({ until: Date.now() + HOLD_MS }), { mode: 0o600 });
+    fs.writeFileSync(`${holdFile}.part`, JSON.stringify({ until: Date.now() + HOLD_MS, live: phone.live }), { mode: 0o600 });
     fs.renameSync(`${holdFile}.part`, holdFile);
   };
 
@@ -267,6 +285,17 @@ export async function runMacScreen({ server, key, url, user, phones = [], holdFi
     const res = await fetchImpl(`${base}/api/screens/mac`, { method: 'POST', headers, body: JSON.stringify(body), signal: AbortSignal.timeout(10_000) });
     if (!res.ok) throw new Error(`the server answered ${res.status}`);
     return res.json();
+  };
+  // One after the other, so that the last word is the last one there.
+  let telling = Promise.resolve();
+  const tell = (body) => {
+    telling = telling.then(() => answer(body)).catch((err) => log(err.message));
+  };
+  const onPhone = (id) => (connected, live) => {
+    const was = phone;
+    phone = { connected, live };
+    setHold(hold);
+    if (connected !== was.connected) tell({ id, state: 'open', live: connected });
   };
   // Closes at once, and only then tells the server.
   const close = async (reason) => {
@@ -276,6 +305,8 @@ export async function runMacScreen({ server, key, url, user, phones = [], holdFi
     clearTimeout(was.timer);
     was.window?.close();
     was.serve?.stop();
+    phone = { connected: false, live: false };
+    setHold(hold);
     log(`closed (${reason})`);
     await answer({ id: was.id, state: 'closed', reason: reason === 'pressed' ? 'returned' : 'ended' }).catch(() => {});
   };
@@ -294,9 +325,9 @@ export async function runMacScreen({ server, key, url, user, phones = [], holdFi
       log(`could not bring ${app} to the front`);
     }
     try {
-      mine.window = await openWindow({ url, user, phones, account: os.userInfo().username, until: () => mine.until, vncPort, backUrl: `${base}/desk/mac`, onClose: () => close('pressed'), onAway: () => close('the phone was away'), ...(io.awayMs && { awayMs: io.awayMs }), log, ...(io.scaleOf && { scaleOf: io.scaleOf }) });
+      mine.window = await openWindow({ url, user, phones, account: os.userInfo().username, until: () => mine.until, vncPort, backUrl: `${base}/desk/mac`, onClose: () => close('pressed'), onDone: () => { if (shown) tell({ id, state: 'done', ask: shown.id }); shown = null; }, onPhone: onPhone(id), asks: () => ({ ask: shown && !shown.auto ? shown.text : null, admin: home ? adminWaiting(home) : null }), onAway: () => close('the phone was away'), ...(io.awayMs && { awayMs: io.awayMs }), log, ...(io.scaleOf && { scaleOf: io.scaleOf }) });
       mine.serve = await startServe({ bin, httpsPort, port: mine.window.port });
-      const { until } = await answer({ id, state: 'open' });
+      const { until } = await answer({ id, state: 'open', live: phone.connected });
       // No longer wanted by the time it was open.
       if (!until) return await close('no longer wanted');
       mine.until = Math.min(mine.until, Date.parse(until));
@@ -315,22 +346,23 @@ export async function runMacScreen({ server, key, url, user, phones = [], holdFi
 
   while (!signal?.aborted) {
     try {
-      const res = await fetchImpl(`${base}/api/screens/mac?have=${encodeURIComponent(open?.id ?? '')}&hold=${hold ? 1 : 0}`, {
+      const res = await fetchImpl(`${base}/api/screens/mac?have=${encodeURIComponent(open?.id ?? '')}&hold=${hold ? 1 : 0}&ask=${encodeURIComponent(shown?.id ?? '')}`, {
         headers, signal: AbortSignal.any([AbortSignal.timeout(40_000), ...(signal ? [signal] : [])]),
       });
       if (!res.ok) throw new Error(`the server answered ${res.status}`);
-      const { want, hold: held, front: app } = await res.json();
-      // Held before anything opens, and let go only after it closed.
-      if (held) setHold(true);
+      const { want, hold: held, front: app, ask = null } = await res.json();
+      shown = ask;
+      // Held before anything opens, and let go only after it closed, or after 終わった.
+      if (held || want) setHold(true);
       if (want !== (open?.id ?? null)) {
         if (open) await close('closed on the Web screen');
         if (want) await begin(want, app);
       }
-      if (!held && hold && !open) setHold(false);
+      setHold(held);
     } catch (err) {
       if (signal?.aborted) break;
       log(err.message);
-      if (hold) setHold(true);
+      setHold(hold);
       // Out of the server's reach, 閉じる cannot be heard; the timer still closes what is open.
       await new Promise((resolve) => setTimeout(resolve, retryMs));
     }

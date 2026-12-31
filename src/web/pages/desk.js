@@ -49,7 +49,7 @@ async function load(api) {
   // Back from the Mac's page: 操作を返す there also says 終わった to the agent that waits.
   if (away.get() && latest.mac.state === 'closed') {
     away.set(false);
-    if (latest.mac.why === 'returned' && latest.screens.some((s) => s.id === 'mac' && s.ask)) {
+    if (latest.mac.why === 'returned' && latest.screens.some((s) => s.id === 'mac' && s.ask && !s.auto)) {
       await api('/desk/finish', { method: 'POST', body: { screen: 'mac' } }).then(async () => { latest = await api('/desk/screens'); }, () => { askError = true; });
     }
   }
@@ -74,12 +74,13 @@ function shownScreens(d) {
   return [...d.screens].sort((a, b) => (b.needs_you ? 2 : inUse(b) ? 1 : 0) - (a.needs_you ? 2 : inUse(a) ? 1 : 0));
 }
 
-// What to do there, and 終わった when an agent waits to go on.
+// What to do there, and 終わった when an agent waits to go on. The list of mac-admin ends by itself
+// with the password: it can be given up.
 let askError = false;
 function askStrip(s, ctx) {
   if (!s.needs_you) return null;
   const done = s.ask ? h('button', {
-    type: 'button', class: 'wf-btn-line', data: { key: `finish-${s.id}` }, text: '終わった',
+    type: 'button', class: 'wf-btn-line', data: { key: `finish-${s.id}` }, text: s.auto ? 'やめる' : '終わった',
     onclick: async (e) => {
       e.currentTarget.disabled = true;
       askError = false;
@@ -154,10 +155,11 @@ async function press(s, action, ctx) {
   delete errors[s.id];
   going = s.id === 'mac' && action === 'open';
   try {
-    // Given back here: for an agent that waits, it is also 終わった (which closes the screen).
-    if (action === 'close' && s.ask) await ctx.api('/desk/finish', { method: 'POST', body: { screen: s.id } });
-    else if (action === 'cancel' || s.id === 'mac') await ctx.api('/desk/mac', { method: 'POST', body: { action: action === 'open' ? 'open' : 'close' } });
-    else await ctx.api('/desk/control', { method: 'POST', body: { action: action === 'open' ? 'take' : 'return' } });
+    // Given back here: for an agent that waits, it is also 終わった (on Linux that gives back, too).
+    const finish = action === 'close' && s.ask && !s.auto;
+    if (finish) await ctx.api('/desk/finish', { method: 'POST', body: { screen: s.id } });
+    if (action === 'cancel' || s.id === 'mac') await ctx.api('/desk/mac', { method: 'POST', body: { action: action === 'open' ? 'open' : 'close' } });
+    else if (!finish) await ctx.api('/desk/control', { method: 'POST', body: { action: action === 'open' ? 'take' : 'return' } });
     if (s.id === 'linux' && action === 'open') location.assign('/desk/linux/open');
   } catch {
     going = false;

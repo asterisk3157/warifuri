@@ -48,7 +48,8 @@ export function screenWord(payload, kept, now) {
 
 const HELD =
   'ユーザーが Mac の画面を操作しています。パスワードを打っていることがあるので、終わるまで画面を撮ったり、読んだり、操作したりしません。' +
-  'warifuri の screen_wait か、裏で動かす warifuri screen-wait で「終わった」を待ってから続けてください。';
+  '画面の要らない作業は続けられます。画面が要るときは、warifuri screen-wait を引数なしで裏で動かし、画面が空くのを待ってから続けてください。' +
+  'パスワードの入力を頼むときは、裏で動かす warifuri mac-admin を使います。';
 
 export function isHeld(file, now) {
   try {

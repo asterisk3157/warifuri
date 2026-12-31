@@ -3,6 +3,13 @@
 html { height: 100%; overflow: hidden; background: #111418; }
 body { position: fixed; top: 0; left: 0; right: 0; height: 100dvh; margin: 0; overflow: hidden; overscroll-behavior: none; display: flex; flex-direction: column; padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left); background: #111418; color: #e8eaed; font: 16px/1.5 -apple-system, 'Hiragino Sans', 'Noto Sans JP', sans-serif; -webkit-text-size-adjust: 100%; }
 #screen { position: relative; flex: 1 1 0; min-height: 0; overflow: hidden; touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+/* What an agent waits for, over the picture and not on it. */
+#ask { flex: none; display: flex; align-items: center; gap: 8px; max-height: 38dvh; padding: 8px 12px; background: #1b2026; }
+#ask div { flex: 1; min-width: 0; max-height: calc(38dvh - 16px); overflow-y: auto; font-size: 14px; }
+#ask p { margin: 0; overflow-wrap: anywhere; }
+#ask ol { margin: 6px 0 0; padding-left: 22px; }
+#ask li { margin: 2px 0; overflow-wrap: anywhere; }
+.typing #ask { display: none; }
 #picture { position: absolute; top: 0; left: 0; transform-origin: 0 0; }
 /* noVNC draws the pointer itself on a touch screen, in the wrong place once the picture is enlarged. */
 body > canvas { display: none !important; }

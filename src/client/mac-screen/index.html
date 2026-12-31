@@ -8,6 +8,11 @@
 <script type="module" src="/page.js"></script>
 </head>
 <body>
+<section id="ask" hidden>
+  <div><p id="what" role="status"></p><ol id="list"></ol></div>
+  <button id="done" class="main">終わった</button>
+  <button id="hide">隠す</button>
+</section>
 <main id="screen"><div id="picture"></div><i id="spot"></i></main>
 <form id="login" method="post" action="/login" target="sent" hidden>
   <h1>Mac にログイン</h1>
